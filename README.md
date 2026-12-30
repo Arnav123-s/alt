@@ -81,6 +81,10 @@ node pair.mjs
 
 Real pages need Chrome on the computer. Listen and Ask expect a [Hermes](https://github.com/NousResearch/hermes-agent) agent and a speech model on the computer. Those are not in this repository.
 
+## Going back
+
+`node pack-app.mjs` also saves each version in `~/.g2-hub/versions`. `node versions.mjs use 0.1.6` runs an older program on this computer, `use newest` goes forward again; if the chosen one does not start, the one before comes back by itself. `Go back.cmd` asks which version and also puts that app on your Beta.
+
 ## Checks
 
 `npm test` runs the unit tests. `node verify.mjs` walks through the real app in Even's simulator. `check-private.mjs` records every request the app makes and fails if one that should be private leaves the phone. Other `check-*.mjs` files each try one part.

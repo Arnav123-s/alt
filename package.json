@@ -3,5 +3,5 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
-  "scripts": { "test": "node --test --test-timeout=20000 relay.test.mjs ask.test.mjs t3.test.mjs names.test.mjs live.test.mjs hear.test.mjs hermes.test.mjs store.test.mjs calendar.test.mjs talking.test.mjs maps.test.mjs app/src/core.test.mjs app/src/sound.test.mjs app/src/say.test.mjs wake.test.mjs oracle.test.mjs app/src/private.test.mjs app/src/browse.test.mjs tor.test.mjs", "relay": "node relay.mjs" }
+  "scripts": { "test": "node --test --test-timeout=20000 relay.test.mjs ask.test.mjs t3.test.mjs names.test.mjs live.test.mjs hear.test.mjs hermes.test.mjs store.test.mjs calendar.test.mjs talking.test.mjs maps.test.mjs app/src/core.test.mjs app/src/sound.test.mjs app/src/say.test.mjs wake.test.mjs oracle.test.mjs app/src/private.test.mjs app/src/browse.test.mjs tor.test.mjs versions.test.mjs", "relay": "node relay.mjs" }
 }

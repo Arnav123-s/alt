@@ -15,4 +15,7 @@ writeFileSync(join(work, 'dist', 'setup.json'), JSON.stringify({ address: own.ad
 const app = read(join(here, 'app', 'app.json')); for (const p of app.permissions) if (p.name === 'network') p.whitelist = [...new Set([...list, ...HOSTS])];
 writeFileSync(join(work, 'app.json'), JSON.stringify(app, null, 2));
 const all = run(`evenhub pack "${join(work, 'app.json')}" "${join(work, 'dist')}" -o "${join(here, 'G2-Hub.ehpk')}"`, work), text = spawnSync(`findstr /s /m /c:"${own.token}" *`, { cwd: work, shell: true, encoding: 'utf8' }).stdout.trim();
-rmSync(work, { recursive: true, force: true }); console.log(all.trim().split('\n').slice(-3).join('\n')); console.log(text ? 'STOP: a key is inside!' : `No key inside. Addresses: ${[...new Set([...list, ...HOSTS])].join(', ')}`); process.exit(text ? 1 : 0);
+rmSync(work, { recursive: true, force: true }); console.log(all.trim().split('\n').slice(-3).join('\n')); console.log(text ? 'STOP: a key is inside!' : `No key inside. Addresses: ${[...new Set([...list, ...HOSTS])].join(', ')}`);
+// Put away, so you can always come back to it (versions.mjs).
+if (!text) { const { createVersions } = await import('./versions.mjs'); const v = createVersions(); v.keep(); console.log(`Saved as ${v.newest()}, to go back to later.`); }
+process.exit(text ? 1 : 0);
