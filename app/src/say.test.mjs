@@ -4,8 +4,19 @@ import { existsSync, readFileSync } from 'node:fs';
 import { called, command, createCaller, isQuestion, NAMES, ORDERS } from './say.mjs';
 
 const is = (want, ...said) => { for (const x of said) assert.deepEqual(command(x), want, x); };
+test('the name alone counts when "Hey" got lost; inside a sentence it does not', () => {
+  let t = 0; const hear = createCaller({ name: 'Alt', now: () => t }); assert.equal(hear('alt').order, ''); assert.equal(hear('ask what is a prime number').order, 'ask what is a prime number'); t = 20000;
+  for (const s of ['Press alt and tab.', 'Alt text is a caption.', 'the alt', 'salt', 'What is a prime number?']) assert.equal(hear(s).order, null, s); assert.equal(hear('Alt.').order, ''); t += 7000; assert.equal(hear('go home').order, null, 'too late');
+});
+test('an order cut in the middle waits for its other half', () => {
+  let t = 0; const hear = createCaller({ name: 'Alt', now: () => t }); assert.equal(hear('Hey Alt, new chat on the.').order, ''); t = 1000; assert.equal(hear('Dell.').order, 'new chat on the Dell.'); assert.equal(hear('And then he left.').order, null);
+  assert.equal(hear('Hey Alt, take me to the').order, ''); t += 9000; assert.equal(hear('zoo').order, null, 'too late: ordinary words'); assert.equal(hear('Hey Alt.').order, ''); assert.equal(hear('take me to').order, ''); assert.equal(hear('the zoo').order, 'take me to the zoo');
+  assert.equal(hear('Hey Alt, go on').order, 'go on'); assert.equal(hear('Hey Alt, zoom in.').order, 'zoom in.'); hear('Hey Alt, open the'); hear.cancel(''); assert.equal(hear('door').order, null);
+});
 test('orders in everyday words', () => {
   is({ place: 'the planet fitness in tampa' }, 'I want to go to the planet fitness in Tampa', 'I want to go the planet fitness in Tampa.', 'I wanna go to the planet fitness in Tampa', 'I need to go to the planet fitness in Tampa', 'take me to the planet fitness in Tampa');
+  is({ fresh: 'hp' }, 'New chat on the HP.', 'start a new T3 Code session on my HP', 'open a new chat on HP laptop', 'start a code session on the hp', 'new chat on the hp in t3 code'); is({ fresh: 'h p' }, 'new chat on the H P'); is({ fresh: 'dell' }, 'new code chat on the Dell', 'start a session on the Dell computer');
+  is({ fresh: '' }, 'new chat', 'start a new chat', 'start a coding session', 'new T3 code chat'); is({ go: 't3' }, 'open T3 code'); is({ chat: 'delete' }, 'delete this chat'); is(null, 'the new session on cells was long', 'a session');
   is({ route: 'stop' }, 'stop the root', 'Stop the route.');
   is({ keep: "mom's house" }, "save this place as my mom's house", "Save this spot as mom's house."); is(null, 'I want to go over chapter two', 'save this for later');
   is({ talk: 'stop', keep: false }, "Close listening, don't save.", 'stop listening and don’t save it', 'Close listing dont save', 'please end the meeting without saving', "don't save it, just stop", 'stop recording and delete it', 'can you stop listening but do not keep it please');

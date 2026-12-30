@@ -105,7 +105,7 @@ test('T3: a new chat starts only with what was offered, in auto mode, and waits 
   assert.equal(await x.t3.start(want), 'n'); assert.deepEqual([x.started.mode, x.started.effort], ['auto', { id: 'reasoningEffort', value: 'high' }]);
   for (let i = 0; i < 5; i++) { const s = x.t3.state(); assert.deepEqual([s.session, s.status, s.asked], ['n', 'busy', 'Fix the login']); await wait(12); }
   Object.assign(x.threads.n, { run: 'r', status: 'completed', messages: [['user', 'r', 'Fix the login'], ['assistant', 'r', 'Done']] }); assert.equal((await until(x, (s) => s.status === 'done')).reply, 'Done');
-  x.pass = false; await assert.rejects(x.t3.choices(), /need the T3 Code pass/);
+  x.pass = false; await assert.rejects(x.t3.choices(), /double-click Connect T3/);
 });
 test('T3: no choices sent means the standard ones; an empty or odd list means no Allow', () => {
   assert.deepEqual(allowed(undefined), { canAllow: true, always: 'acceptForSession' });

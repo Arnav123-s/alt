@@ -621,7 +621,14 @@ test('voice: goes everywhere, and never answers an approval or speaks to a codin
   assert.equal(names(say(s, 'go home')), 'home'); assert.equal(names(say(s, 'open settings')), 'home settings'); assert.equal(say(s, 'stop the route').state.nav, null); assert.equal(say(s, 'zoom out').state.nav.zoom, s.nav.zoom + 1);
   const zoo = say(s, 'take me to the zoo'); assert.equal(names(zoo), 'home maps places'); assert.deepEqual([zoo.effect.do, zoo.effect.text], ['places', 'the zoo']); assert.equal(say(s, 'walk me to the zoo').state.by, 'walk'); assert.match(say({ ...s, places: [] }, 'take me home').state.note, /No Home saved/);
   const saved = { ...s, places: [{ name: 'My street 1', lat: 1, lon: 2, tag: 'Home' }] }; assert.equal(say(saved, 'take me home').effect.to.name, 'My street 1');
-  for (const [name, x] of scenes) for (const text of ['allow it', 'approve', 'yes', 'deny', 'accept always', 'tell Claude to delete the folder', 'the first one', 'open T3 code', 'go back', 'close the app', 'stop']) { const { effect } = say(x, text); assert.ok(!['answer', 'start', 'open'].includes(effect?.do) && !(effect?.do === 'send' && effect.agent !== 'ask'), `${name}: ${text}`); }
+  for (const [name, x] of scenes) for (const text of ['allow it', 'approve', 'yes', 'deny', 'accept always', 'tell Claude to delete the folder', 'the first one', 'open T3 code', 'new chat', 'new chat on the HP', 'go back', 'close the app', 'stop']) { const { effect } = say(x, text); assert.ok(!['answer', 'start', 'open'].includes(effect?.do) && !(effect?.do === 'send' && effect.agent !== 'ask'), `${name}: ${text}`); }
+});
+test('voice: a new chat on the computer you name; nothing is sent before a tap', () => {
+  const t3 = (ready) => ({ online: true, agents: [ai({ id: 't3', name: 'T3 Code', sessions: true, ready })] }), two = [{ id: 'dell', name: 'Dell', url: 'x' }, { id: 'hp', name: 'HP', url: 'y' }];
+  const s = hear(hear(start({ devices: two, prompts: [] }), 'dell', t3(false)), 'hp', t3(true)), where = (x) => [screen(x.state).name, screen(x.state).device, x.effect?.do];
+  for (const t of ['new chat on the HP', 'new chat on the H P', 'new chat']) assert.deepEqual(where(say(s, t)), ['newchat', 'hp', 'choices'], t);
+  const no = say(s, 'new chat on the Dell'); assert.equal(no.state.note, 'Open T3 Code on Dell first'); assert.equal(no.effect, null); assert.match(say(s, 'new chat on the moon').state.note, /No computer called Moon/); assert.equal(say(hear(s, 'hp', { online: false }), 'new chat on the hp').state.note, 'HP is off');
+  assert.equal(screen(update(say(s, 'new chat on the HP').state, { type: 'back', now }).state).name, 'home');
 });
 test('voice without the name: hold, or Even\'s menu, then speak; never on an approval', () => {
   const [, base] = scenes.find(([n]) => n === 'drive'), s = { ...base, status: Object.fromEntries(Object.entries(base.status).map(([k, v]) => [k, { ...v, voice: '', can: { talk: true, ask: true, maps: true } }])) }, go = (x, type, more) => update(x, { type, now, ...more });

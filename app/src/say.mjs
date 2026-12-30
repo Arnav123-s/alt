@@ -12,19 +12,22 @@ export function called(text, name) {
 const NOSAVE = "(?:don't|without|never|no need to) (?:save|saving|keep|keeping|store|storing)(?: (?:it|this|that|anything|the notes?|this note|the talk|this talk|the recording|any of it|any of this))?";
 // People pause after the name, and before "don't save": the listener then gives two pieces. This puts them together.
 export function createCaller({ name, now = Date.now, waitMs = 6000, moreMs = 5000 }) {
-  let until = 0, more = 0, skip = false;
+  let until = 0, more = 0, skip = false, held = '';
+  // "New chat on the": the rest is still coming.
+  const half = (order) => { if (!/\b(?:the|my|a|an|to)$/.test(tidy(order))) return false; held = order.replace(/[\s.,!?;:]+$/, ''); until = now() + waitMs; more = 0; return true; };
   const hear = (text) => {
     if (skip) { skip = false; return { before: text, order: null }; }
-    const c = called(text, name);
-    if (c) { until = c.order ? 0 : now() + waitMs; more = c.order ? now() + moreMs : 0; return c; }
+    // The listener can lose the "Hey": the name, alone, counts too.
+    const c = called(text, name) ?? (HEARD[name] && new RegExp(`^\\W*(?:${HEARD[name]})\\W*$`, 'i').test(text) ? { before: '', order: '' } : null);
+    if (c) { held = ''; if (c.order && half(c.order)) return { before: c.before, order: '' }; until = c.order ? 0 : now() + waitMs; more = c.order ? now() + moreMs : 0; return c; }
     const order = now() < until || (now() < more && new RegExp(`^(?:and |but )?${NOSAVE}$`).test(tidy(text)));
-    if (order && /\p{L}/u.test(text)) { until = 0; more = now() + moreMs; return { before: '', order: text.trim() }; }
+    if (order && /\p{L}/u.test(text)) { const all = `${now() < until && held ? `${held} ` : ''}${text.trim()}`; held = ''; if (half(all)) return { before: '', order: '' }; until = 0; more = now() + moreMs; return { before: '', order: all }; }
     return { before: text, order: null };
   };
   // What to show while you are still speaking: null when it is not about the app.
   hear.peek = (partial) => { const c = !skip && called(partial, name); return c ? c.order : !skip && now() < until ? partial : null; };
   // You tapped it away: the words still being said are ordinary words.
-  hear.cancel = (partial) => { until = more = 0; skip = !!partial; };
+  hear.cancel = (partial) => { until = more = 0; held = ''; skip = !!partial; };
   return hear;
 }
 
@@ -34,6 +37,7 @@ const tidy = (t) => String(t).toLowerCase().replace(/[\u2019`]/g, "'").replace(/
   .replace(/(?:\s+(?:please|now|right now|for me|thanks|thank you|okay))+$/, '');
 const TALK = '(?:(?:the |this |my )?(?:listening|recording|talk|class|lecture|meeting)|taking notes|transcribing|listen)', END = '(?:stop|end|close|finish|quit|exit|turn off|shut off|shut down|cancel)';
 const IT = '(?:it|this|that|the note|the notes|this note|the talk|this talk|the recording|everything)', SAVE = `(?:save|keep)(?: ${IT})?`, GONE = `(?:delete|discard|forget|trash|erase|throw away|drop)`;
+const CODE = '(?:(?:t ?3|t three|tea three|tee three|t-3)(?: code)?|code|coding)';
 const ON = '(?:show|turn on|enable|bring back)', OFF = '(?:hide|turn off|disable|remove|no|stop|close)', OPEN = '(?:open|show|show me|go to|go back to|back to|switch to|start)';
 const SUBS = '(?:the )?(?:subtitles?|captions?)', CUES = '(?:the )?(?:word cards?|words cards?|cue cards?|cues)';
 const BY = { car: 'drive', drive: 'drive', foot: 'walk', walk: 'walk', bike: 'bike', cycle: 'bike', bicycle: 'bike', train: 'transit', bus: 'transit', transit: 'transit', 'public transport': 'transit' };
@@ -58,6 +62,8 @@ const RULES = [
   [`${ON} private(?: maps?| mode)?|(?:make )?maps? private|private(?: maps?| mode)?(?: on)?`, () => ({ priv: true })], [`${OFF} private(?: maps?| mode)?|private(?: maps?| mode)? off`, () => ({ priv: false })],
   [`${OPEN} (?:the |my )?(?:maps?|route|directions)|maps?`, () => ({ go: 'maps' })],
   [`${OPEN} (?:the |my )?(?:web|browser|internet)|browser|web`, () => ({ go: 'web' })],
+  // Only opens the page of a new chat. What the coding AI should do is said there, after a tap of your own.
+  [`(?:(?:open|start|make|create|begin|show me) )?(?:(?:a |an |another |the )?new (?:${CODE} )?(?:chat|session)|(?<=^(?:open|start|make|create|begin|show me) )(?:a |an |another )(?:${CODE} )?(?:chat|session))(?: (?:in|with) ${CODE})?(?: (?:on|at|in) (?:the |my )?((?!the\\b)[a-z0-9]+(?: [a-z0-9]+)??)(?: laptop| computer)?)?(?: (?:in|with) ${CODE})?`, (m) => ({ fresh: m[1] ?? '' })],
   [`${OPEN} (?:t ?3|t three|tea three|tee three|t-3)(?: code)?|${OPEN} (?:my )?(?:coding|code)(?: chats?)?`, () => ({ go: 't3' })],
   [`${OPEN} (?:the )?(?:ask strong|strong ask|strong(?: one| ai| model)?)`, () => ({ go: 'strong' })],
   [`(?:use|switch to|change to|take|pick) (?:the )?(${MINDS})(?: model| ai)?(?: (?:for|in) ask)?`, (m) => ({ mind: mindName(m[1]) })],
@@ -94,4 +100,4 @@ export function command(text) {
 export const isQuestion = (text) => /^(?:what|who|whose|why|how|when|where|which|is|are|was|were|do|does|did|should|will|explain|tell me|define|translate|summari[sz]e|give me|remind me what)\b/.test(tidy(text));
 // What an AI may choose from, when you say it in other words. Every line is an order the rules above know.
 export const ORDERS = ['start listening', "start listening, don't save", 'stop listening and save', "stop listening, don't save", 'pause', 'go on', 'hide subtitles', 'show subtitles', 'hide word cards', 'show word cards',
-  'take me to PLACE', 'drive me to PLACE', 'walk me to PLACE', ...Object.keys(NEAR).map((k) => `find ${k.toLowerCase()}`), 'save this place as NAME', 'stop the route', 'zoom in', 'zoom out', 'open maps', 'open web', 'search the web for WORDS', 'open ask', 'stronger answer', 'switch to muse', 'switch to deepseek', 'switch to kimi', 'choose the ai', 'delete this chat', 'open T3 code', 'open approvals', 'open settings', 'show my last note', 'go home', 'go back', 'close the app'];
+  'take me to PLACE', 'drive me to PLACE', 'walk me to PLACE', ...Object.keys(NEAR).map((k) => `find ${k.toLowerCase()}`), 'save this place as NAME', 'stop the route', 'zoom in', 'zoom out', 'new code chat', 'new code chat on COMPUTER', 'open maps', 'open web', 'search the web for WORDS', 'open ask', 'stronger answer', 'switch to muse', 'switch to deepseek', 'switch to kimi', 'choose the ai', 'delete this chat', 'open T3 code', 'open approvals', 'open settings', 'show my last note', 'go home', 'go back', 'close the app'];

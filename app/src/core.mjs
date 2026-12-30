@@ -475,6 +475,15 @@ function order(s, e) {
   if (c.mind || c.go === 'strong') { const m = called(c.mind ?? 'strong'); if (!m) return missing(c.mind); const next = { ...now, model: m.id, note: `${m.name} from now on`, revision: s.revision + 1 }; if (c.mind) return { state: next, effect: { do: 'save', model: m.id } }; const r = update({ ...next, stack: home }, { type: 'act', act: openChat(next, best(s, 'ask').id, asks), now: e.now }); return { ...r, effect: r.effect ? { ...r.effect, keep: { model: m.id } } : { do: 'save', model: m.id } }; }
   if (c.go === 'approvals' || c.go === 'settings') return act(go(c.go), home);
   if (c.go === 'web') return act(go('web', { device: maps }), [{ name: 'home', key: 'Options' }]);
+  // The page of a new chat on that computer. Nothing is sent: Talk is a tap of your own.
+  if (c.fresh !== undefined) {
+    const short = (t) => t.toLowerCase().replace(/[^a-z0-9]/g, ''), desks = s.devices.filter((d) => d.kind !== 'phone'), ready = (d) => s.status[d.id]?.online && agentOf(s, d.id, 't3')?.ready;
+    const d = c.fresh ? desks.find((x) => short(x.name) === short(c.fresh)) : [best(s, 'talk'), ...desks].find(ready) ?? desks[0];
+    if (!d) return say(`No computer called ${big(c.fresh)}`.slice(0, 40));
+    if (!s.status[d.id]?.online) return say(`${d.name} is off`);
+    if (!ready(d)) return say(`Open T3 Code on ${d.name} first`);
+    return act({ ...go('newchat', { device: d.id, agent: 't3' }), load: { do: 'choices', device: d.id } }, [{ name: 'home', key: 'T3 Code' }]);
+  }
   if (c.go) return row({ maps: 'Maps', ask: 'Ask', t3: 'T3 Code' }[c.go]);
   if (c.back) return update(now, { type: 'back', now: e.now });
   if (c.close) return act({ do: 'close' }, home);

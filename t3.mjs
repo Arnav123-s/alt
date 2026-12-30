@@ -192,7 +192,7 @@ export function createT3({
     // What a new chat can be started with.
     async choices() {
       needed();
-      if (!desk.ready()) throw new Refuse(409, 'New chats need the T3 Code pass on this computer.');
+      if (!desk.ready()) throw new Refuse(409, 'To start chats from the glasses, double-click Connect T3 in the G2 Hub folder on this computer, once.');
       const [folders, ais] = await Promise.all([projects(), desk.ais()]);
       offered = { projects: folders.map((p) => ({ id: p.id, name: p.title })), ais };
       return offered;
