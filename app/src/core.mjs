@@ -15,7 +15,7 @@ export const start = (settings, now = 0) => ({
   devices: settings.devices, prompts: settings.prompts,
   device: settings.devices.some((d) => d.id === settings.device) ? settings.device : '', using: {}, // '' picks a computer by itself
   hey: settings.hey === true, dark: null, name: NAMES.includes(settings.name) ? settings.name : NAMES[0], awake: false, hears: null, due: null, wait: null, waits: 0,
-  subs: true, mic: settings.mic === 'phone' ? 'phone' : 'glasses', choice: settings.choice ?? {}, by: WAYS.includes(settings.by) ? settings.by : 'walk', avoid: AVOID.includes(settings.avoid) ? settings.avoid : 'nothing', places: settings.places ?? [], priv: settings.priv === true, bare: false, browse: settings.browse === true, miles: !!settings.miles, nav: null, here: null, hereAt: 0, hereOld: false, clock: '', battery: null, status: {}, data: {}, seen: {}, talk: null, stack: [{ name: 'home' }], note: '', since: now, revision: 0,
+  subs: true, mic: settings.mic === 'phone' ? 'phone' : 'glasses', choice: settings.choice ?? {}, by: WAYS.includes(settings.by) ? settings.by : 'walk', avoid: AVOID.includes(settings.avoid) ? settings.avoid : 'nothing', places: settings.places ?? [], priv: settings.priv === true, bare: false, browse: settings.browse === true, plain: settings.plain === true, model: typeof settings.model === 'string' ? settings.model : undefined, miles: !!settings.miles, nav: null, here: null, hereAt: 0, hereOld: false, clock: '', battery: null, status: {}, data: {}, seen: {}, talk: null, stack: [{ name: 'home' }], note: '', since: now, revision: 0,
 });
 export const screen = (s) => s.stack[s.stack.length - 1];
 const deviceOf = (s, id) => s.devices.find((d) => d.id === id);
@@ -134,9 +134,9 @@ function chatPage(s, at) {
   const asked = talk ? '' : a.asked;
   const voice = s.status[at.device].voice;
   const bar = talk ? { starting: 'Starting microphone...', listening: talk.hold ? 'Listening... lift your finger when done' : a.quick ? 'Listening... tap to send' : 'Listening... tap when you are done', checking: 'One moment...', ready: 'Tap to send. Double tap to cancel' }[talk.phase]
-    : a.approval ? 'Needs your OK. Tap to look' : a.waiting ? 'Waiting for you in T3 Code' : a.status === 'busy' ? `${a.name} is working` : voice ? `Double tap for ${a.sessions ? 'sessions' : 'messages'}` : a.quick ? (a.status === 'done' && a.reply ? `Tap: more${drawn && !drawing ? '. Swipe down: drawing' : all.length > 1 && !drawn ? '. Swipe: next page' : ''}` : a.strong ? 'Tap to talk. It takes its time' : 'Tap to talk. Double tap: Home') : `Tap to talk to ${a.name}, or tap then hold`;
-  return { title: a.sessions ? `${pxTruncate(a.title, 210)}   ${MODES[a.mode] ?? 'mode unknown'}` : a.strong ? `${a.name}   ${usedShort(a.strong)}` : a.name, drawing, right: all.length > 1 ? `${page + 1}/${all.length}` : '', count: all.length,
-    body: all[page].replace(/^\n+/, '') || (talk || asked ? '' : voice ? `Voice is off. ${voice}` : ''), chat: { asked: asked.replace(/\s+/g, ' ').trim(), bar: s.due ? 'Tap: cancel' : bar, said: talk && (tail(talk.text, ROOM.said) || ' ') } };
+    : a.approval ? 'Needs your OK. Tap to look' : a.waiting ? 'Waiting for you in T3 Code' : a.status === 'busy' ? `${a.name} is working` : voice ? `Double tap for ${a.sessions ? 'sessions' : 'messages'}` : a.quick ? (a.status === 'done' && a.reply ? `Tap: more${drawn && !drawing ? '. Swipe down: drawing' : all.length > 1 && !drawn ? '. Swipe: next page' : ''}` : a.models?.length > 1 && a.status === 'idle' ? 'Tap to talk. Swipe: other AI' : a.strong ? 'Tap to talk. It takes its time' : 'Tap to talk. Double tap: Home') : `Tap to talk to ${a.name}, or tap then hold`;
+  return { title: a.sessions ? `${pxTruncate(a.title, 210)}   ${MODES[a.mode] ?? 'mode unknown'}` : a.strong ? `${a.name}   ${usedShort(a.strong)}` : a.models ? mindTitle(s, a) : a.name, drawing, right: all.length > 1 ? `${page + 1}/${all.length}` : '', count: all.length,
+    body: all[page].replace(/^\n+/, '') || (talk || asked ? '' : voice ? `Voice is off. ${voice}` : a.models ? `${mindOf(s, a).name}. ${mindOf(s, a).about}.\n${planUsed(a.usage)}` : ''), chat: { asked: asked.replace(/\s+/g, ' ').trim(), bar: s.due ? 'Tap: cancel' : bar, said: talk && (tail(talk.text, ROOM.said) || ' ') } };
 }
 // What you picked last time, as far as T3 Code still offers it; otherwise its own first choice.
 function chosen(c, last) {
@@ -152,6 +152,11 @@ const go = (name, more) => ({ do: 'go', to: { name, ...more } });
 // How much of the strong AI and of your plan is used. Unknown is said as unknown.
 const usedShort = (x) => `${x.used}/${x.of} today${x.plan ? `, plan ${Math.max(...Object.values(x.plan))}%` : ''}`;
 const usedLong = (x) => [`Strong answers today: ${x.used} of ${x.of}.`, x.plan ? `Your plan used: ${[['hours', '5 hours'], ['week', 'week'], ['month', 'month']].filter(([k]) => k in x.plan).map(([k, name]) => `${name} ${x.plan[k]}%`).join(', ')}.` : 'Plan used: not known right now.'].join('\n');
+
+// Ask is one chat with several AIs. Yours is the one you picked; the strong one answers best, but only so often a day.
+const mindOf = (s, a, which = s.model) => a?.models?.find((m) => m.id === which) ?? a?.models?.[0], strongMind = (a) => a?.models?.find((m) => m.strong), part = (x) => (x?.plan ? `plan ${Math.max(...Object.values(x.plan))}%` : '');
+const mindTitle = (s, a) => { const m = mindOf(s, a, a.status === 'busy' ? a.by : s.model); return m ? [a.name, m.name, m.strong && a.usage ? usedShort(a.usage) : part(a.usage)].filter(Boolean).join('   ') : a.name; };
+const planUsed = (x) => usedLong({ used: 0, of: 0, ...x }).split('\n')[1];
 
 // Opening a chat AI starts a new chat, like opening an app. It never throws away
 // an answer you have not seen, or one still coming. Coding agents always keep their thread.
@@ -225,7 +230,7 @@ function pageOf(s, d) {
   if (at.name === 'home') {
     // T3 Code may live on another computer than the one that listens.
     const ready = (x) => s.status[x.id]?.online && s.status[x.id].agents.find((a) => a.id === 't3')?.ready, desk = [d, ...s.devices].find(ready) ?? d;
-    const t3 = agentOf(s, desk.id, 't3'), asks = best(s, 'ask'), ask = agentOf(s, asks.id, 'ask'), strong = agentOf(s, asks.id, 'strong'), l = s.data[`live:${d.id}`]?.live, on = s.status[d.id]?.online;
+    const t3 = agentOf(s, desk.id, 't3'), asks = best(s, 'ask'), ask = agentOf(s, asks.id, 'ask'), l = s.data[`live:${d.id}`]?.live, on = s.status[d.id]?.online;
     const doing = (a) => (!a?.ready ? 'Not set up yet.' : a.status === 'idle' ? '' : a.title);
     const tell = (about, ...lines) => ({ tell: { about: on ? about : `${d.name} is ${deviceState(s, d)}`, body: fits((on ? lines : [on === false && 'Turn it on, and check Tailscale on your phone.']).filter(Boolean).join('\n'), s) } });
     return { ...base, title: 'G2 Hub', right: s.awake && !s.talk ? `Say "Hey ${s.name}"` : on === false ? `${d.name} off` : d.id !== s.device && s.devices.filter((x) => x.url).length > 1 ? `on ${d.name}` : '', items: [
@@ -233,8 +238,7 @@ function pageOf(s, d) {
       { label: 'Listen', act: openListen(s, d), ...tell(l?.on ? `${l.paused ? 'Paused' : '\u25cf Listening'}, ${minutes(l)}` : l?.finishing ? 'Finishing the note' : 'Ready', !l?.on && 'Subtitles, answers and a note for a class, a meeting or your own presentation.', !l?.on && l?.label && `\nLast: ${l.label}`, l?.on && 'Tap to go back to it.') },
       ...(on && l?.on ? [{ label: 'Stop or delete', act: go('livedo', { device: d.id, key: 'stop' }), tell: { about: 'Ends this session', body: 'Save the note, or throw it away.' } }] : []),
       { label: 'T3 Code', act: t3?.ready ? openSessions(desk.id, t3) : go('code'), ...tell(t3?.ready && t3.status !== 'idle' ? big(stateOf(t3)) : 'Your coding chats', doing(t3) || 'Pick a chat and talk to it, or start a new one.') },
-      { label: 'Ask', act: ask?.ready ? openChat(s, asks.id, ask) : go('info', { title: 'Ask', text: on ? ask?.how || 'Ask is not set up on this computer.' : `${d.name} is ${deviceState(s, d)}.` }), ...tell(ask?.ready && ask.status !== 'idle' ? big(stateOf(ask)) : 'One quick question', ask?.ready && ask.status !== 'idle' ? ask.asked : 'It can look in your notes and on the web.', !ask?.ready && 'Not set up yet.') },
-      { label: 'Ask strong', act: strong?.ready ? openChat(s, asks.id, strong) : go('info', { title: 'Ask strong', text: on ? strong?.how || 'It is not set up on this computer yet.' : `${d.name} is ${deviceState(s, d)}.` }), ...tell(strong?.ready && strong.status !== 'idle' ? big(stateOf(strong)) : 'For hard questions', strong?.ready ? (strong.status !== 'idle' ? strong.asked : 'Slower, better, and it can draw.') : 'Not set up yet.', strong?.strong && `\n${usedLong(strong.strong)}`) },
+      { label: 'Ask', act: ask?.ready ? openChat(s, asks.id, ask) : go('info', { title: 'Ask', text: on ? ask?.how || 'Ask is not set up on this computer.' : `${d.name} is ${deviceState(s, d)}.` }), ...tell(ask?.ready && ask.status !== 'idle' ? big(stateOf(ask)) : 'One quick question', ask?.ready && ask.status !== 'idle' ? ask.asked : 'It can look in your notes and on the web.', ask?.ready ? ask.models && `\nAI: ${mindOf(s, ask).name}. ${planUsed(ask.usage)}` : 'Not set up yet.') },
       { label: 'Maps', act: s.nav ? { do: 'go', to: [{ name: 'maps', device: s.nav.device }, { name: 'map', device: s.nav.device }] } : go('maps', { device: best(s, 'maps').id }), ...tell(s.nav?.done ? 'You are there' : s.nav && !s.nav.route ? (s.nav.why ? 'No way found' : 'Finding the way') : s.nav ? 'Guiding you' : 'Directions', s.nav ? `${s.nav.to.name}\n\nTap to go back to it.` : 'Say a place and follow the way.') },
       ...(s.nav ? [{ label: 'Stop the route', act: { do: 'unroute', device: s.nav.device }, tell: { about: 'Ends the directions', body: s.nav.to.name } }] : []),
       { label: 'Options', act: { ...go('live', { device: d.id }), load: { do: 'live', device: d.id } }, tell: { about: 'Notes and settings', body: `Hey ${s.name} is ${s.hey ? 'on' : 'off'}. The last note, the microphone, and more.` } },
@@ -254,7 +258,7 @@ function pageOf(s, d) {
   if (at.name === 'live') {
     const { live: l, setup } = s.data[`live:${at.device}`] ?? {}, where = deviceOf(s, at.device), title = 'Options';
     const post = (what, more) => ({ do: 'live', device: at.device, what, ...more }), to = { device: at.device };
-    const web = { label: 'Web', key: 'web', act: go('web', { device: best(s, 'maps').id }), tell: { about: `AI browsing is ${s.browse ? 'on' : 'off'}`, body: `Search, or say "Hey ${s.name}, browse for ...". Pages come as words, without pictures.` } };
+    const web = { label: 'Web', key: 'web', act: go('web', { device: best(s, 'maps').id }), tell: { about: `AI browsing is ${s.browse ? 'on' : 'off'}`, body: `Search, or say "Hey ${s.name}, browse for ...". Pages open as they look, with a computer.` } };
     if (!s.status[at.device]?.online) return { ...base, title, items: [web, { label: 'Settings', act: go('settings') }], body: `${where.name} is ${deviceState(s, where)}.` };
     const mic = { label: `Mic: ${s.mic}`, key: 'mic', act: { do: 'mic' }, tell: { about: 'Tap to change', body: 'The glasses, or the phone lying near who speaks.' } };
     const hey = { label: `Hey ${s.name}: ${s.hey ? 'on' : 'off'}`, key: 'hey', act: { do: 'hey' }, tell: { about: 'Control it by voice', body: `Say "Hey ${s.name}, open maps". One tap cancels.\nOff saves battery: outside Listen it keeps the microphone on.` } };
@@ -278,17 +282,22 @@ function pageOf(s, d) {
   }
   // One tap on an answer: what you can do with it, the harmless one first.
   if (at.name === 'askdo') {
-    const a = agentOf(s, at.device, at.agent), strong = agentOf(s, at.device, 'strong'), to = { device: at.device, agent: at.agent };
+    const a = agentOf(s, at.device, at.agent), strong = strongMind(a), to = { device: at.device, agent: at.agent };
     if (!s.status[at.device]?.online || !a || a.status !== 'done') return { ...base, title: a?.name ?? 'Ask', items: [{ label: 'Back', act: { do: 'return' } }], body: 'Nothing to do here now.' };
     return { ...base, title: a.name, items: [
       { label: 'Ask more', act: { do: 'more' }, tell: { about: 'Go on with this chat', body: 'It remembers what was said here.' } },
       ...(at.agent === 'browse' && source(a.reply) ? [{ label: 'Open the page', act: { do: 'webopen', url: source(a.reply) }, tell: { about: 'Read it yourself', body: new URL(source(a.reply)).hostname.replace(/^www\./, '') } }] : []),
       ...(a.drawing ? [{ label: 'See the drawing', act: { do: 'draw' }, tell: { about: 'Made for this answer', body: 'Or swipe down in the answer.' } }] : []),
-      ...(at.agent === 'ask' && strong?.ready ? [{ label: 'Stronger answer', act: { do: 'send', device: at.device, agent: 'strong', from: 'ask', text: a.asked }, tell: { about: 'Asks the strong AI the same', body: `It checks this answer. It can take a minute.\n${usedLong(strong.strong)}` } }] : []),
+      ...(strong && a.by !== strong.id ? [{ label: 'Stronger answer', act: { do: 'send', ...to, model: strong.id, better: true, text: a.asked }, tell: { about: `Asks ${strong.name} the same`, body: `It checks this answer. It can take a minute.\n${a.usage ? usedLong(a.usage) : ''}` } }] : []),
+      ...(a.models?.length > 1 ? [{ label: `AI: ${mindOf(s, a).name}`, key: 'model', act: go('models', to), tell: { about: 'Tap to change', body: 'For the next question, in the same chat.' } }] : []),
       ...(at.agent !== 'browse' && s.browse && browser(s, best) ? [{ label: 'Browse for it', act: { do: 'send', device: browser(s, best).device, agent: 'browse', text: a.asked }, tell: { about: 'Reads pages on the web', body: `The same question again. Only the question goes along, not your notes.${s.hey ? `\nOr say "Hey ${s.name}, look it up".` : ''}` } }] : []),
-      ...(a.canSave ? [a.saved ? { label: 'Saved', key: 'save', act: { do: 'return' }, tell: { about: 'It is in Obsidian', body: 'Both AIs can find it again.' } } : { label: 'Save', key: 'save', act: { do: 'keepchat', ...to }, tell: { about: 'Keeps it in Obsidian', body: 'In the folder Asks. Both AIs can find it again.' } }] : []),
+      ...(a.canSave ? [a.saved ? { label: 'Saved', key: 'save', act: { do: 'return' }, tell: { about: 'It is in Obsidian', body: 'Ask can find it again.' } } : { label: 'Save', key: 'save', act: { do: 'keepchat', ...to }, tell: { about: 'Keeps it in Obsidian', body: 'In the folder Asks. Ask can find it again.' } }] : []),
       { label: 'Delete', act: { do: 'dropchat', ...to }, tell: { about: 'Throws this chat away', body: `${a.saved ? 'What you saved in Obsidian stays.' : 'It is gone everywhere.'}\nFor 5 seconds one tap takes it back.` } },
     ] };
+  }
+  if (at.name === 'models') {
+    const a = agentOf(s, at.device, at.agent), now = mindOf(s, a);
+    return { ...base, title: 'Which AI', items: (a?.models ?? []).map((m) => ({ label: m.name, key: m.id, mark: m.id === now.id ? 'now' : '', act: { do: 'model', model: m.id }, tell: { about: m.about, body: `${m.strong ? usedLong(a.usage) : planUsed(a.usage)}${s.hey ? `\nOr say "Hey ${s.name}, switch to ${m.name}".` : ''}` } })), body: a?.models ? '' : 'Nothing to choose here now.' };
   }
   // A new T3 Code chat on one screen: your last choices are already there. Tap a line to change it.
   if (at.name === 'newchat') {
@@ -368,7 +377,7 @@ function pageOf(s, d) {
 function toChat(s, { device, agent, session = screen(s).session }) {
   const list = s.stack.findIndex((x) => x.name === 'sessions' && x.live && x.device === device && x.agent === agent);
   if (agent === 'browse') return [{ name: 'home', key: 'Ask' }, { name: 'chat', device, agent, page: 0 }];
-  if (['ask', 'strong'].includes(agent)) return [{ name: 'home', key: agent === 'ask' ? 'Ask' : 'Ask strong' }, { name: 'chat', device, agent, page: 0 }];
+  if (agent === 'ask') return [{ name: 'home', key: 'Ask' }, { name: 'chat', device, agent, page: 0 }];
   if (list >= 0) return [...s.stack.slice(0, list + 1), { name: 'chat', device, agent, session, page: 0 }];
   const i = s.stack.findIndex((x) => x.name === 'chatmenu' && x.device === device && x.agent === agent);
   return i < 0 ? s.stack : [...s.stack.slice(0, i + 1), { name: 'chat', device, agent, page: 0 }];
@@ -434,9 +443,11 @@ function order(s, e) {
   const talk = (what, more) => ({ state: now, effect: { do: 'live', device: on.id, what, ...more } });
   const due = (what, more, words) => ({ state: { ...now, due: { act: { do: 'live', device: on.id, what, ...more }, at: e.now + DUE_MS, say: words } }, effect: null });
   const stop = (keep) => due('stop', keep === undefined ? {} : { keep }, (keep ?? l.kept) && !l.demo ? 'Stopping and saving' : 'Stopping, not saved');
-  const ask = (text, agent = 'ask') => (on ? talk('help', { text, ...(agent === 'strong' && { strong: true }) }) : agentOf(s, best(s, 'ask').id, agent)?.ready ? sendWords({ ...now, stack: toChat(s, { device: best(s, 'ask').id, agent }) }, { device: best(s, 'ask').id, agent }, text, e.now) : say('Ask is not set up'));
+  const asks = agentOf(s, best(s, 'ask').id, 'ask'), called = (who) => (who === 'strong' ? strongMind(asks) : asks?.models?.find((m) => m.id === who || (who === 'chatgpt' && /gpt/i.test(m.id + m.name)))), missing = (who) => say(`${{ chatgpt: 'ChatGPT', deepseek: 'DeepSeek', kimi: 'Kimi', muse: 'Muse' }[who] ?? 'The strong one'} is not in Ask yet`);
+  // "Ask Kimi ...": that one, for this question only.
+  const ask = (text, who) => { if (on) return talk('help', { text, ...((who === 'strong' || (who && called(who)?.strong)) && { strong: true }) }); if (!asks?.ready) return say('Ask is not set up'); if (who && !called(who)) return missing(who); const to = { device: best(s, 'ask').id, agent: 'ask' }, r = sendWords({ ...now, stack: toChat(s, to) }, to, text, e.now); return who ? { ...r, effect: { ...r.effect, model: called(who).id } } : r; };
   // In front of an answer from Ask, "save it" and "delete this chat" are about that chat.
-  const front = screen(s), shown = !on && ['chat', 'askdo'].includes(front.name) && ['ask', 'strong', 'browse'].includes(front.agent) && agentOf(s, front.device, front.agent), chatTo = { device: front.device, agent: front.agent };
+  const front = screen(s), shown = !on && ['chat', 'askdo'].includes(front.name) && ['ask', 'browse'].includes(front.agent) && agentOf(s, front.device, front.agent), chatTo = { device: front.device, agent: front.agent };
   const known = command(e.text), c = known?.soft && !s.browse ? null : known;
   if (!c) {
     if (e.sure && on && !isQuestion(e.text)) return say('That is not something I can do');
@@ -445,7 +456,7 @@ function order(s, e) {
   }
   if (c.stop) return on ? stop() : s.nav ? act({ do: 'unroute', device: s.nav.device }) : say('Nothing is running');
   if (c.talk === 'start') return on || c.keep !== false ? row('Listen') : act({ do: 'go', to: [{ name: 'live', device: best(s, 'talk').id }, { name: 'liveview', device: best(s, 'talk').id }], load: { do: 'live', device: best(s, 'talk').id, what: 'start', keep: false } }, home);
-  if (c.strong) return on ? talk('help', { strong: true }) : shown?.reply && shown.status === 'done' && front.agent === 'ask' ? act({ do: 'send', device: front.device, agent: 'strong', from: 'ask', text: shown.asked }) : say('Ask something first');
+  if (c.strong) return on ? talk('help', { strong: true }) : shown?.reply && shown.status === 'done' && front.agent === 'ask' ? (strongMind(shown) ? act({ do: 'send', ...chatTo, model: strongMind(shown).id, better: true, text: shown.asked }) : missing('strong')) : say('Ask something first');
   if (c.chat === 'delete' || (c.talk === 'save' && !on)) return !shown || shown.status !== 'done' ? say(on ? 'Say: stop, don\'t save' : 'There is no chat here') : c.chat ? act({ do: 'dropchat', ...chatTo }) : shown.canSave ? { state: now, effect: { do: 'chat', what: 'save', ...chatTo } } : say('No Obsidian on this computer');
   if (c.talk && !on) return say('Listen is not on');
   if (c.talk === 'stop') return stop(c.keep);
@@ -460,9 +471,11 @@ function order(s, e) {
   if (c.route) return s.nav ? act({ do: 'unroute', device: s.nav.device }) : say('No route is running');
   if (c.go === 'home') return { state: { ...now, stack: home, revision: s.revision + 1 }, effect: null };
   if (c.go === 'notes') return act({ do: 'go', to: [{ name: 'live', device: best(s, 'talk').id }, { name: 'livenotes', device: best(s, 'talk').id, page: 0 }], load: { do: 'live', device: best(s, 'talk').id } }, home);
+  if (c.mind === 'list') { const to = { device: best(s, 'ask').id, agent: 'ask' }; return !asks?.models ? say('Nothing to choose here now') : { state: { ...now, stack: [...toChat(s, to), { name: 'models', ...to, key: mindOf(s, asks).id }], revision: s.revision + 1 }, effect: null }; }
+  if (c.mind || c.go === 'strong') { const m = called(c.mind ?? 'strong'); if (!m) return missing(c.mind); const next = { ...now, model: m.id, note: `${m.name} from now on`, revision: s.revision + 1 }; if (c.mind) return { state: next, effect: { do: 'save', model: m.id } }; const r = update({ ...next, stack: home }, { type: 'act', act: openChat(next, best(s, 'ask').id, asks), now: e.now }); return { ...r, effect: r.effect ? { ...r.effect, keep: { model: m.id } } : { do: 'save', model: m.id } }; }
   if (c.go === 'approvals' || c.go === 'settings') return act(go(c.go), home);
   if (c.go === 'web') return act(go('web', { device: maps }), [{ name: 'home', key: 'Options' }]);
-  if (c.go) return row({ maps: 'Maps', ask: 'Ask', strong: 'Ask strong', t3: 'T3 Code' }[c.go]);
+  if (c.go) return row({ maps: 'Maps', ask: 'Ask', t3: 'T3 Code' }[c.go]);
   if (c.back) return update(now, { type: 'back', now: e.now });
   if (c.close) return act({ do: 'close' }, home);
   // Turned on, the AI reads and answers. An address is still simply opened, and without a computer the search does it alone.
@@ -511,7 +524,7 @@ export function update(s, e) {
     if (!s.due || e.now < s.due.at) return same;
     const { act } = s.due;
     if (act.do === 'chat') { const here = screen(s), gone = (x) => ({ ...x, status: 'idle', asked: '', reply: '', error: '', tool: '', drawing: 0, saved: false }), st = s.status[act.device];
-      return { state: { ...s, due: null, note: '', since: e.now, revision: s.revision + 1, ...(st?.agents && { status: { ...s.status, [act.device]: { ...st, agents: st.agents.map((x) => (x.id === act.agent ? gone(x) : x)) } } }), ...(['chat', 'askdo'].includes(here.name) && here.agent === act.agent && { stack: [{ name: 'home', key: act.agent === 'ask' ? 'Ask' : 'Ask strong' }] }) }, effect: act }; }
+      return { state: { ...s, due: null, note: '', since: e.now, revision: s.revision + 1, ...(st?.agents && { status: { ...s.status, [act.device]: { ...st, agents: st.agents.map((x) => (x.id === act.agent ? gone(x) : x)) } } }), ...(['chat', 'askdo'].includes(here.name) && here.agent === act.agent && { stack: [{ name: 'home', key: 'Ask' }] }) }, effect: act }; }
     return { state: { ...s, due: null, note: '', since: e.now, ...(act.what === 'stop' && /^(live|home)/.test(screen(s).name) && { stack: [{ name: 'home', key: 'Listen' }], revision: s.revision + 1 }) }, effect: act };
   }
   // Woken by accident, or changed your mind: one tap, and nothing happens.
@@ -542,6 +555,8 @@ export function update(s, e) {
     const to = e.by > 0 ? (!all[i].last ? i + 1 : first(i) > 0 ? first(first(i) - 1) : i) : part > 0 ? i - 1 : Math.min(all.length - 1, all.findIndex((x, j) => j >= i && x.last) + 1);
     return { state: { ...s, note: '', stack: [...s.stack.slice(0, -1), { ...at, looked: e.now, spot: to === placeOf(all) ? undefined : all[to].spot }] }, effect: null };
   }
+  // An empty Ask: a swipe opens the list of AIs.
+  if (e.type === 'swipe' && screen(s).name === 'chat' && !s.talk) { const at = screen(s), a = agentOf(s, at.device, at.agent); if (a?.models?.length > 1 && a.status === 'idle') return moved({ stack: [...s.stack, { name: 'models', device: at.device, agent: at.agent, key: mindOf(s, a).id }] }); }
   if (e.type === 'swipe' && ['chat', 'livenotes', 'webpage'].includes(screen(s).name)) {
     const page = Math.max(0, Math.min(Math.min(screen(s).page, view(s).count - 1) + e.by, view(s).count - 1));
     return { state: { ...s, note: '', stack: [...s.stack.slice(0, -1), { ...screen(s), page }] }, effect: null };
@@ -600,6 +615,7 @@ export function update(s, e) {
   // "Talk" opens the empty chat and listens at once.
   if (a.do === 'go' && a.talk && !s.status[at.device]?.voice) return { ...moved({ stack: s.stack.concat(a.to), talk: { phase: 'starting', text: '' } }), effect: { do: 'talk', what: 'start', device: at.device, agent: at.agent } };
   if (a.do === 'go') return { ...moved({ stack: s.stack.concat(a.to), ...(a.load?.do === 'new' && emptied(a.load)), ...(a.load?.what === 'start' && { subs: true, dark: null }) }), effect: a.load ?? null };
+  if (a.do === 'model') return { ...moved({ model: a.model, stack: s.stack.slice(0, s.stack.findLastIndex((x) => x.name === 'chat') + 1 || -1) }), effect: { do: 'save', model: a.model } };
   if (a.do === 'choose') { const choice = { ...s.choice, ...a.choice }; return { ...moved({ choice, stack: s.stack.slice(0, -1) }), effect: { do: 'save', choice } }; }
   if (a.do === 'open' || a.do === 'send' || a.do === 'new') return { ...moved({ stack: toChat(s, a) }), effect: a };
   if (a.do === 'page') return moved({ stack: top({ pick: 0, key: undefined, page: at.name !== 'approve' ? (at.page + 1) % a.count : Math.min(at.page + 1, a.count - 1) }) });

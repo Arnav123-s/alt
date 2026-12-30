@@ -35,7 +35,7 @@ try {
   await press('click'); report('A talk starts', await until(() => now().on, 8000) && await hears('live', 8000)); const { id } = now();
   await press('double_click'); await shot('switch-1-home'); report('One double tap to Home, and it still listens', now().on && await hears('live', 4000));
   // Home: Listen, Stop or delete, T3 Code, Ask, Maps. Then "Say where" is the first row of Maps.
-  await press('down', 5); await press('click'); await shot('switch-2-maps'); const before = got.talk;
+  await press('down', 4); await press('click'); await shot('switch-2-maps'); const before = got.talk;
   await press('click'); report('Maps hears you, in the middle of the talk', await until(() => got.talk > before + 16_000, 8000)); const during = got.live; await wait(600);
   report('What you say to Maps stays out of the talk', got.live === during); await shot('switch-3-say');
   await press('click'); report('Maps got your words', await until(() => asked === 'the zoo', 8000)); await shot('switch-4-places');
@@ -48,7 +48,7 @@ try {
   await wait(800); await quick('click'); await press('double_click'); await wait(2500); report('Cancelled while the microphone still starts', await hears('live', 9000) && now().id === id);
   const more = got.talk; await press('click'); await until(() => got.talk > more + 16_000, 8000); slow = 2500; await quick('click'); await press('double_click'); await wait(3000); slow = 0; report('Cancelled during "One moment"', await hears('live', 9000) && now().id === id);
   // Back in the talk. One tap: its list. Pause turns the microphone itself off, and going on turns it on again.
-  await press('double_click'); await press('up', 5); await press('click'); await press('click'); await shot('switch-5-list'); await press('down', 3); await press('click'); await wait(1500); const quiet = got.raw; await wait(6500);
+  await press('double_click'); await press('up', 4); await press('click'); await press('click'); await shot('switch-5-list'); await press('down', 3); await press('click'); await wait(1500); const quiet = got.raw; await wait(6500);
   report('Pause: the microphone is off, for 6.5 s', now().paused && got.raw === quiet, `, ${got.raw - quiet} bytes came in`); await shot('switch-6-paused');
   await press('click'); await press('click'); report('Go on: it hears again', await hears('live', 6000) && !now().paused && now().id === id);
   // Delete by accident, taken back with one tap; then for real, from Home.

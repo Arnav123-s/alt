@@ -32,7 +32,7 @@ try {
     const page = (await (await fetch(`http://127.0.0.1:${CDP}/json`)).json()).find((t) => t.url.includes(`:${SCREENS}`)), ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
     const got = new Promise((r) => { ws.onmessage = (m) => r(JSON.parse(m.data)); }); ws.send(JSON.stringify({ id: 1, method: 'Emulation.setCPUThrottlingRate', params: { rate: 4 } })); if ((await got).error) throw new Error('The app could not be slowed down');
   }
-  for (let i = 0; i < 4; i++) await press('down');
+  for (let i = 0; i < 3; i++) await press('down');
   await press('click'); if (CAR) { await press('down'); await press('click'); await press('click'); await press('up'); }
   await shot('maps-1-menu'); for (let i = 0; i < (CAR ? 6 : 5); i++) await press('down'); const asked = Date.now(); await press('click');
   let first; for (let i = 0; i < 40 && !route(first = await shot('maps-2-start')); i++) await wait(500);

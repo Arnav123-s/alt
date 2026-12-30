@@ -87,3 +87,13 @@ test('from an answer of Ask, one tap or "look it up" reads the pages for the sam
   assert.match(hey({ ...base, browse: true }, 'look it up').state.note, /Say what/); assert.equal(view({ ...base, browse: true }).items.some((i) => i.label === 'Web'), false);
   assert.equal(view(hey(base, 'open web').state).title, 'Web');
 });
+test('a real page: a swipe asks for the next part, quick swipes add up, links open and buttons are pressed, and leaving forgets it', () => {
+  const url = 'https://m.example/visit', base = boot(), s0 = { ...base, status: { hp: { ...base.status.hp, online: true, agents: [], can: { ...base.status.hp?.can, look: true } } }, stack: [{ name: 'home' }, { name: 'web', device: 'hp' }, { name: 'webpage', url, page: 0 }] };
+  const look = (o) => ({ n: 1, title: 'Visit', url, y: 0, end: false, part: 3, things: [{ label: 'Tickets', url: 'https://m.example/tickets' }, { label: 'Close alert', url: '' }], ...o }), come = (s, o, at = url) => update(s, { type: 'looked', at, look: look(o), now: later() }).state, swipe = (s, by) => update(s, { type: 'swipe', by, now: later() });
+  let s = come(s0); assert.deepEqual(view(s).drawing, { look: 1 }); assert.equal(view(s).right, '3%'); assert.equal(swipe(s, -1).effect, null);
+  let r = swipe(s, 1); assert.deepEqual(r.effect, { do: 'look', url, y: 206 }); r = swipe(r.state, 1); assert.deepEqual(r.effect, { do: 'look', url, y: 412 }); s = come(r.state, { n: 2, y: 412, end: true }); assert.equal(swipe(s, 1).effect, null); assert.match(swipe(s, 1).state.note, /end/); assert.equal(swipe(s, -1).effect.y, 206);
+  const list = update(s, { type: 'tap', now: later() }).state; assert.deepEqual(view(list).items.map((i) => i.label).slice(0, 5), ['Go on reading', 'Tickets', 'Close alert', 'To the top', 'Only the words']);
+  assert.deepEqual(tapOn(list, 'Close alert').effect, { do: 'look', url, y: 412, press: 1 }); assert.deepEqual(tapOn(list, 'To the top').effect, { do: 'look', url, y: 0 }); r = tapOn(list, 'Tickets'); assert.deepEqual(r.effect, { do: 'webopen', url: 'https://m.example/tickets' });
+  assert.equal(view(come(r.state)).drawing, undefined, 'a late picture of the page before is not shown'); const back = update(come(r.state, { n: 3 }, 'https://m.example/tickets'), { type: 'back', now: later() }); assert.deepEqual(back.effect, { do: 'webopen', url, y: 412 });
+  r = tapOn(list, 'Only the words'); assert.deepEqual(r.effect, { do: 'webopen', url, plain: true, keep: { plain: true } }); assert.equal(start({ devices: base.devices, prompts: [], plain: true }).plain, true, 'remembered'); assert.equal(view(come(r.state)).drawing, undefined);
+});

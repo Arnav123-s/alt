@@ -125,3 +125,23 @@ test('Ask can send it only once, and never with a piece of your notes', async (t
   assert.equal(copies('is my locker code number four two in Berlin', 'My locker code number four two is here', 'where?'), true); assert.equal(copies('when does the field museum open', 'The Field Museum is big', 'when does the field museum open'), false);
 });
 test('without the helper Ask still answers', async (t) => { const x = rig(t, { helper: { free: () => false } }), turns = ['BROWSE: museum hours', says('Around nine, not checked.')]; inTurn(x, turns); assert.equal((await x.say(x.quick, 'museum?')).reply, 'Around nine, not checked.'); assert.match(x.asked[1], /not there now/); });
+
+// One chat, several AIs.
+const several = (t, more = {}) => {
+  const x = rig(t), asked = [], forgot = [], mind = (id, o) => ({ id, name: id[0].toUpperCase() + id.slice(1), about: `${id}!`, hermes: { warm: async () => {}, rest() {}, close: async () => {}, forget: async () => { forgot.push(id); }, ask: async (q, how) => { asked.push([id, q]); const r = (more.reply ?? ((who) => says(`${who} says so.`)))(id); if (r instanceof Error) throw r; how.onText(r); return r; } }, ...o });
+  return { ...x, asked, forgot, one: createAsk({ models: [mind('muse'), mind('deepseek'), mind('kimi', { plan: x.plan })], usage: x.plan, store: createStore({ local: join(x.dir, 'local'), vault: x.vault }) }) };
+};
+test('one chat, several AIs: the next one knows what was said, only the strong one counts, and Delete reaches each that took part', async (t) => {
+  const x = several(t); let s = await x.say(x.one, 'First?'); assert.equal(s.by, 'muse'); assert.deepEqual(s.models.map((m) => [m.id, !!m.strong]), [['muse', false], ['deepseek', false], ['kimi', true]]); assert.equal(s.strong, undefined);
+  s = await x.say(x.one, 'Second?', { model: 'deepseek' }); assert.equal(s.by, 'deepseek'); assert.match(x.asked[1][1], /First\?[\s\S]*muse says so[\s\S]*Latest words: Second\?/); assert.doesNotMatch(x.asked[1][1], /may be wrong or thin/); assert.equal(x.plan.view().used, 0);
+  s = await x.say(x.one, 'Second?', { model: 'kimi', better: true }); assert.equal(s.usage.used, 1); assert.match(x.asked[2][1], /may be wrong or thin/); assert.match(x.asked[2][1], /DRAWING/); assert.doesNotMatch(x.asked[1][1], /DRAWING/); assert.equal(x.one.thread().length, 3);
+  assert.equal((await x.say(x.one, 'x', { model: 'nobody' })).by, 'muse', 'an unknown one is never a dead end'); x.one.fresh(); assert.deepEqual([...new Set(x.forgot)].sort(), ['deepseek', 'kimi', 'muse']); assert.equal(x.one.thread().length, 0);
+});
+test('one chat, several AIs: when the strong one is used up it says so, the chat stays, and the others go on', async (t) => {
+  const x = several(t); await x.say(x.one, 'First?'); for (let i = 0; i < 3; i++) await x.say(x.one, `k${i}`, { model: 'kimi' });
+  await assert.rejects(() => x.one.send('again', { model: 'kimi' })); const s = x.one.state(); assert.equal(s.asked, 'k2'); assert.equal(s.by, 'kimi'); assert.equal((await x.say(x.one, 'go on', { model: 'deepseek' })).reply, 'deepseek says so.');
+});
+test('steps of a proof up to 700 letters arrive whole, from the everyday AI too', async (t) => {
+  const steps = Array.from({ length: 20 }, (_, i) => `Step ${i}: ||f_n - f||_2^2 -> 0 by weak limit ${i}`).join('\n').slice(0, 700), x = several(t, { reply: () => says('True.', steps) }); assert.ok(steps.length > 650);
+  assert.equal((await x.say(x.one, 'Prove it')).reply, `True.\n\n${steps.trimEnd()}`);
+});

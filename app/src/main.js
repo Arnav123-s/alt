@@ -1,7 +1,7 @@
 import { AppLocationAccuracy, AudioInputSource, ImageRawDataUpdate, waitForEvenAppBridge, CreateStartUpPageContainer, RebuildPageContainer, TextContainerUpgrade } from '@evenrealities/even_hub_sdk';
 import { best, start, view, update, screen, peek } from './core.mjs';
 import { draw } from './draw.mjs';
-import { tilesOf } from './picture.js';
+import { tilesOf, tilesOfPage } from './picture.js';
 import { apart, pointAt, prepare } from './nav.mjs';
 import { MAP, PARTS, drawMap, mapOf, steps } from './minimap.mjs';
 import { corner, differs, evenly, glide, paceMs } from './glide.mjs';
@@ -78,19 +78,25 @@ async function paint() {
 }
 
 // The drawing of the strong AI, sent once each time its page opens.
-let art = { key: '', tiles: null, done: 0, page: '' };
+let art = { key: '', tiles: null, done: 0, page: '' }, sight = { n: 0, tiles: null };
+const alike = (a, b) => a && a.length === b.length && a.every((x, i) => x === b[i]);
 async function paintDrawing(d, page) {
-  const key = `${d.device} ${d.agent} ${d.n}`, say = (text) => { state = update(state, { type: 'note', text }).state; render(); };
+  // The next part of a web page: what is still waiting of the last one is dropped, and a quarter that stays the same is not sent again.
+  if (d.look && art.key !== `look ${d.look}`) { if (sight.n !== d.look) return; art = { key: `look ${d.look}`, tiles: sight.tiles, done: 0, page: art.page, up: art.up, on: art.on ?? [] }; }
+  const key = d.look ? art.key : `${d.device} ${d.agent} ${d.n}`, say = (text) => { state = update(state, { type: 'note', text }).state; render(); };
   if (art.key !== key) {
     art = { key, tiles: null, done: 0, page };
     const mine = art, device = state.devices.find((x) => x.id === d.device);
     call(device, `/api/drawing?${new URLSearchParams({ deviceId: d.device, agent: d.agent })}`, null, 20_000).then(async ({ svg }) => { mine.tiles = await tilesOf(svg); if (art === mine) render(); }).catch((x) => { console.info('drawing', x?.message); if (art === mine) { art = { key: '', tiles: null, done: 0, page: '' }; if (view(state).drawing) { act({ type: 'swipe', by: -1 }); say('The drawing did not come'); } } });
     return;
   }
-  if (art.page !== page || !art.up) { art.page = page; art.done = 0; art.up = true; }
+  if (art.page !== page || !art.up) { art.page = page; art.done = 0; art.up = true; art.on = []; }
+  while (art.tiles && art.done < 4 && alike(art.on?.[art.done], art.tiles[art.done])) art.done++;
   // One picture at a time, and between two of them a tap still counts.
   if (!art.tiles || art.done >= 4) return;
-  const i = art.done, ok = /success/i.test(String(await limit(bridge.updateImageRawData(new ImageRawDataUpdate({ containerID: 30 + i, containerName: `draw${i}`, imageData: art.tiles[i] })), 6000)));
+  const mine = art, i = art.done, ok = /success/i.test(String(await limit(bridge.updateImageRawData(new ImageRawDataUpdate({ containerID: 30 + i, containerName: `draw${i}`, imageData: art.tiles[i] })), 6000)));
+  if (ok) mine.on[i] = mine.tiles[i];
+  if (mine !== art) return void setTimeout(render, 0);
   if (ok) { art.done++; art.tries = 0; } else if ((art.tries = (art.tries ?? 0) + 1) > 5) { art.done = 4; return; }
   setTimeout(render, ok ? 0 : 400);
 }
@@ -225,6 +231,19 @@ const web = createWeb({ ask: (url) => (state.priv ? secret(url) : fetch(url, { s
   for (const d of readers()) try { return await call(d, '/api/private/page', { deviceId: d.id, url }, 60_000); } catch (x) { why = x instanceof TypeError || x.name === 'TimeoutError' ? new Error('The computer did not answer. Try again.') : x; if (x.status && x.status < 503) throw x; }
   throw why;
 } });
+// A real page, with pictures: a computer opens it, through Tor, and only while you look at it. Sites that refused stay words until the app closes.
+const refusing = new Set(), hostOf = (u) => new URL(u).hostname; let looking = null, looked = 0;
+async function lookAt({ url, y = 0, press }) {
+  const mine = ++looked, busy = () => mine !== looked; await met(); let why = new Error('This needs a computer that is on.');
+  const can = readers().filter((d) => state.status[d.id]?.can?.look), order = [...can.filter((d) => d.id === looking?.id), ...can.filter((d) => d.id !== looking?.id)];
+  for (const d of order) try {
+    looking = d; const { png, ...look } = await call(d, '/api/private/look', { deviceId: d.id, url, y, press }, 60_000); if (busy()) return true;
+    const tiles = await tilesOfPage(png); if (busy()) return true; sight = { n: sight.n + 1, tiles }; act({ type: 'looked', at: url, look: { ...look, n: sight.n } }); return true;
+  } catch (x) { if (busy()) return true; why = x instanceof TypeError || x.name === 'TimeoutError' ? new Error('The computer did not answer. Try again.') : x; if (x.status && x.status < 502) break; }
+  throw why;
+}
+// You left the page: the browser on the computer closes at once.
+function leavePage() { if (!looking || state.stack.some((x) => x.name === 'webpage')) return; const d = looking; looking = null; looked++; call(d, '/api/private/leave', { deviceId: d.id }).catch(() => {}); }
 async function askMaps(what, body, wait) {
   // Each way remembers who made it: only they can look up its speed limits.
   const by = (via, r) => ({ ...r, via, ...(r.others && { others: r.others.map((o) => ({ ...o, via })) }) });
@@ -324,7 +343,8 @@ function micOff(own = mic) { if (!own || mic !== own) return; const { kind } = o
 // 15 minutes untouched, or on a route (the map needs the same Bluetooth). In a talk the talk itself listens for the name.
 const REST_MS = 15 * 60_000, heyName = () => (state.hey ? state.name : undefined);
 let waking = false, away = false, wakeAgain = 0, touched = Date.now();
-const hears = (text) => { if (state.hears === text) return; state = update(state, { type: 'hears', text }).state; render(); };
+function wakeBrowser() { if (state.browse && (screen(state).name === 'web' || /\b(?:brows|search|look (?:it |this |that )?up)/i.test(state.hears ?? '')) && Date.now() - woken > 240_000) { const on = browser(state, best); if (on) { woken = Date.now(); call(state.devices.find((d) => d.id === on.device), '/api/browse/ready', { deviceId: on.device }).catch(() => { woken = 0; }); } } }
+const hears = (text) => { if (state.hears === text) return; state = update(state, { type: 'hears', text }).state; render(); wakeBrowser(); };
 const awake = (on) => { if (state.awake === on) return; state = update(state, { type: 'awake', on }).state; render(); };
 const mayWake = () => state.hey && !away && !state.talk && !lent && !lost && !joining && !moving && !(state.nav?.route && !state.nav.done) && !(state.battery !== null && state.battery <= LOW) && Date.now() - touched < REST_MS && !state.devices.some((d) => state.data[`live:${d.id}`]?.live?.on);
 async function hush() { const own = mic; own.sender.stop(); mic = null; hears(null); awake(false); call(own.device, '/api/wake/stop', { deviceId: own.device.id, client: me }).catch(() => {}); await bridge.audioControl(false); }
@@ -462,17 +482,18 @@ let warmed = 0, woken = 0;
 async function act(event) {
   const r = update(state, { now: Date.now(), ...event });
   state = r.state;
-  keepRoute(); render();
+  keepRoute(); render(); leavePage();
   // Maps is open with Private on: Tor gets going now and stays, so no question waits for it.
-  if (state.priv && ['maps', 'nearby', 'places', 'trips', 'map', 'mapdo', 'web', 'webfound', 'webpage'].includes(screen(state).name) && Date.now() - warmed > 240_000) { warmed = Date.now(); secret.warm(); }
+  if (((state.priv && ['maps', 'nearby', 'places', 'trips', 'map', 'mapdo', 'web', 'webfound', 'webpage'].includes(screen(state).name)) || (!state.plain && ['web', 'webfound'].includes(screen(state).name))) && Date.now() - warmed > 240_000) { warmed = Date.now(); secret.warm(); }
   // The same for the AI that browses: it needs a moment to start, so it starts when you open Web, or when you begin to ask for it.
-  if (state.browse && (screen(state).name === 'web' || /\b(?:brows|search|look (?:it |this |that )?up)/i.test(state.hears ?? '')) && Date.now() - woken > 240_000) { const on = browser(state, best); if (on) { woken = Date.now(); call(state.devices.find((d) => d.id === on.device), '/api/browse/ready', { deviceId: on.device }).catch(() => { woken = 0; }); } }
+  wakeBrowser();
   // What is about to happen, unless you tap it away first.
   clearTimeout(dueTimer); if (state.due) dueTimer = setTimeout(() => act({ type: 'due' }).catch((x) => console.error('due', x?.message)), Math.max(0, state.due.at - Date.now()));
   if (event.type === 'swipe') look();
   if (r.effect) return run(r.effect);
 }
 async function run(e) {
+  if (e.keep && typeof e.keep === 'object') { Object.assign(saved, e.keep); bridge.setLocalStorage(KEY, JSON.stringify(saved)); }
   if (e.do === 'exit') return void bridge.shutDownPageContainer(e.now ? 0 : 1);
   if (e.do === 'save') { const { do: _, ...what } = e; Object.assign(saved, what); if (e.mic && mic) micAgain(); if (('hey' in what || 'name' in what) && mic?.kind === 'live') { const on = mic.device; call(on, '/api/live/attach', { deviceId: on.id, client: me, name: heyName() }).then((v) => showLive(on, v)).catch(() => {}); } return void bridge.setLocalStorage(KEY, JSON.stringify(saved)); }
   if (e.do === 'arrived') { halt(); return; }
@@ -497,9 +518,13 @@ async function run(e) {
   }
   if (e.do === 'webfind' || e.do === 'webopen') {
     const find = e.do === 'webfind', plain = (x) => (x instanceof TypeError || x.name === 'TimeoutError' ? 'No answer. Check the internet and try again.' : x.message);
+    // The page as it looks, if a computer can. If not, its words.
+    let less = '';
+    if (!find && !(e.plain ?? state.plain) && !refusing.has(hostOf(e.url)) && readers().some((d) => state.status[d.id]?.can?.look)) try { if (await lookAt(e)) return; } catch (x) { if (/let Tor in/.test(x.message)) refusing.add(hostOf(e.url)); less = 'Only the words this time'; }
     let got; try { got = find ? { list: await web.find(e.text) } : await web.open(e.url); } catch (x) { got = { why: plain(x) }; }
-    return void act(find ? { type: 'webfound', text: e.text, ...got } : { type: 'webread', page: { ...got, url: e.url } });
+    return void act(find ? { type: 'webfound', text: e.text, ...got } : { type: 'webread', page: { ...got, url: e.url } }).then(() => { if (less && !got.why) act({ type: 'said', note: less }); });
   }
+  if (e.do === 'look') { try { await lookAt(e); } catch (x) { act({ type: 'said', note: x.message }); } return; }
   if (e.do === 'places') {
     let value;
     try { value = (await askMaps(e.kind ? 'nearby' : 'find', { text: e.text, kind: e.kind, ...await whereNow() }, 25000)).places; } catch (x) { value = x.message; }
@@ -530,9 +555,9 @@ async function run(e) {
     state = update(state, { type: 'note', text: note }).state; render();
     if (e.do === 'talk') { await talk(device, e); note = e.say ?? ''; }
     if (e.do === 'live') { await live(device, e); note = ''; }
-    if (e.do === 'send') note = (await call(device, '/api/send', { deviceId: e.device, agent: e.agent, from: e.from, text: e.text, fresh: e.fresh, sessionId: e.session })).fresh ? 'Started a new chat' : '';
+    if (e.do === 'send') note = (await call(device, '/api/send', { deviceId: e.device, agent: e.agent, from: e.from, ...(e.agent === 'ask' && { model: e.model ?? state.model, better: e.better }), text: e.text, fresh: e.fresh, sessionId: e.session })).fresh ? 'Started a new chat' : '';
     if (e.do === 'start') { const { do: _, device: deviceId, ...what } = e; const { session } = await call(device, '/api/start', { ...what, deviceId }); state = update(state, { type: 'started', session, now: Date.now() }).state; note = ''; }
-    if (e.do === 'new') { await call(device, '/api/new', { deviceId: e.device, agent: e.agent }); note = 'New chat'; }
+    if (e.do === 'new') { await call(device, '/api/new', { deviceId: e.device, agent: e.agent, model: state.model }); note = 'New chat'; }
     if (e.do === 'chat') { await call(device, `/api/chat/${e.what}`, { deviceId: e.device, agent: e.agent }); note = e.what === 'save' ? 'Saved in Obsidian' : 'Deleted'; }
     if (e.do === 'open') { await call(device, '/api/open', { deviceId: e.device, agent: e.agent, sessionId: e.id }); note = 'Session opened'; }
     if (e.do === 'answer') { await call(device, '/api/answer', { deviceId: e.device, agent: e.agent, requestId: e.requestId, choice: e.choice }); note = { allow: 'Allowed once', always: 'Allowed', deny: 'Denied' }[e.choice]; }

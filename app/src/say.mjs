@@ -39,6 +39,8 @@ const SUBS = '(?:the )?(?:subtitles?|captions?)', CUES = '(?:the )?(?:word cards
 const BY = { car: 'drive', drive: 'drive', foot: 'walk', walk: 'walk', bike: 'bike', cycle: 'bike', bicycle: 'bike', train: 'transit', bus: 'transit', transit: 'transit', 'public transport': 'transit' };
 const NEAR = { Coffee: 'coffee(?: shop)?|cafe', 'Fast food': 'fast food|burger|burgers', Food: 'food|restaurants?|something to eat|place to eat|lunch|dinner', Groceries: 'groceries|grocery(?: store)?|supermarket', Pharmacy: 'pharmacy|drug ?store|chemist', Toilets: 'toilets?|bathroom|restroom|washroom', 'Gas station': 'gas(?: station)?|petrol(?: station)?|fuel', Charging: 'charger|charging(?: station)?|ev charger', Parking: 'parking(?: lot| garage| spot)?|place to park', 'Cash machine': 'atm|cash machine|cash', Hospital: 'hospital|emergency room' };
 const NTH = { first: 1, one: 1, second: 2, two: 2, third: 3, three: 3, fourth: 4, four: 4, fifth: 5, five: 5, sixth: 6, six: 6 };
+// The AIs in Ask, as they are said and as the listener writes them: Kimi often comes as "Kimmy", and after "use" it loses "Muse".
+const MINDS = 'muse(?: ember)?|deep ?seek|kim+(?:y|i|ie|ey)|chat ?gpt|chat g ?p ?t|gpt', mindName = (t) => ({ m: 'muse', d: 'deepseek', k: 'kimi' }[t[0].toLowerCase()] ?? 'chatgpt');
 const RULES = [
   [`${END} ${TALK}(?: and| but)?(?: just)? ${NOSAVE}|${NOSAVE}(?: and| just)* ${END}(?: ${TALK})?|${END} ${TALK} and ${GONE} ${IT}|${GONE} (?:this|the) (?:talk|recording|note|class|meeting|lecture)|${END} ${NOSAVE}`, () => ({ talk: 'stop', keep: false })],
   [`${END} ${TALK} (?:and |but |then )?${SAVE}|${SAVE} and ${END}(?: ${TALK})?|${END} and ${SAVE}`, () => ({ talk: 'stop', keep: true })],
@@ -58,6 +60,8 @@ const RULES = [
   [`${OPEN} (?:the |my )?(?:web|browser|internet)|browser|web`, () => ({ go: 'web' })],
   [`${OPEN} (?:t ?3|t three|tea three|tee three|t-3)(?: code)?|${OPEN} (?:my )?(?:coding|code)(?: chats?)?`, () => ({ go: 't3' })],
   [`${OPEN} (?:the )?(?:ask strong|strong ask|strong(?: one| ai| model)?)`, () => ({ go: 'strong' })],
+  [`(?:use|switch to|change to|take|pick) (?:the )?(${MINDS})(?: model| ai)?(?: (?:for|in) ask)?`, (m) => ({ mind: mindName(m[1]) })],
+  ['use|(?:use|switch to|change to|take|pick|choose) (?:an|the|another|a different|other)? ?(?:ai|model)|(?:change|switch|choose|pick) (?:the )?(?:ai|model)s?|which (?:ai|model)s?', () => ({ mind: 'list' })],
   [`${OPEN} (?:the )?ask`, () => ({ go: 'ask' })],
   ['(?:give me |get |get me )?(?:a |the )?(?:strong|stronger|better) answer|(?:ask|use) (?:the )?strong(?: one| ai| model)?|think harder', () => ({ strong: true })],
   [`${GONE} (?:this |the |my )?(?:chat|question|answer|conversation)`, () => ({ chat: 'delete' })], ['(?:save|keep) (?:this |the |my )?(?:chat|question|answer|conversation)', () => ({ talk: 'save' })],
@@ -77,6 +81,7 @@ const RULES = [
 // The whole order has to fit a rule. "Don't stop listening" fits none.
 export function command(text) {
   const said = tidy(text), strong = /^\W*ask (?:the )?strong(?:er)?(?: one| ai| model)?[\s,.:;]+(.+)$/is.exec(String(text)), ask = /^\W*ask (?!is\b)(.+)$/is.exec(String(text));
+  const other = new RegExp(`^\\W*ask (${MINDS})[\\s,.:;]+(.+)$`, 'is').exec(String(text)); if (other) return { ask: other[2].trim(), who: mindName(other[1]) };
   // An address loses its dots when it is tidied, so this looks at the words as they were said.
   const find = /^\W*(?:please )?(?:(?:search|browse) (?:the )?(?:web|internet|online)(?: for)?|(?:open|go to) (?:the )?(?:website|web page)|browse(?: to| for)?)[\s,:]+(.+?)[\s.?!]*$/is.exec(String(text)); if (find) return { find: find[1] };
   // Only an order when the AI browses for you (soft). Otherwise it stays what it was: a question.
@@ -88,4 +93,4 @@ export function command(text) {
 export const isQuestion = (text) => /^(?:what|who|whose|why|how|when|where|which|is|are|was|were|do|does|did|should|will|explain|tell me|define|translate|summari[sz]e|give me|remind me what)\b/.test(tidy(text));
 // What an AI may choose from, when you say it in other words. Every line is an order the rules above know.
 export const ORDERS = ['start listening', "start listening, don't save", 'stop listening and save', "stop listening, don't save", 'pause', 'go on', 'hide subtitles', 'show subtitles', 'hide word cards', 'show word cards',
-  'take me to PLACE', 'drive me to PLACE', 'walk me to PLACE', ...Object.keys(NEAR).map((k) => `find ${k.toLowerCase()}`), 'stop the route', 'zoom in', 'zoom out', 'open maps', 'open web', 'search the web for WORDS', 'open ask', 'open ask strong', 'stronger answer', 'delete this chat', 'open T3 code', 'open approvals', 'open settings', 'show my last note', 'go home', 'go back', 'close the app'];
+  'take me to PLACE', 'drive me to PLACE', 'walk me to PLACE', ...Object.keys(NEAR).map((k) => `find ${k.toLowerCase()}`), 'stop the route', 'zoom in', 'zoom out', 'open maps', 'open web', 'search the web for WORDS', 'open ask', 'stronger answer', 'switch to muse', 'switch to deepseek', 'switch to kimi', 'choose the ai', 'delete this chat', 'open T3 code', 'open approvals', 'open settings', 'show my last note', 'go home', 'go back', 'close the app'];

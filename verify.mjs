@@ -70,8 +70,8 @@ async function walk() {
   // Now try to break it.
   const first = (await live()).id;
   // Home, down to Options, then the note so far.
-  await press('double_click'); await shot('verify-8-home-talk'); for (let i = 0; i < 6; i++) await press('down'); await press('click'); await press('down'); await press('click'); await shot('verify-4-notes');
-  await press('double_click'); await press('double_click'); for (let i = 0; i < 6; i++) await press('up'); await press('click'); // leave midway, come back
+  await press('double_click'); await shot('verify-8-home-talk'); for (let i = 0; i < 5; i++) await press('down'); await press('click'); await press('down'); await press('click'); await shot('verify-4-notes');
+  await press('double_click'); await press('double_click'); for (let i = 0; i < 5; i++) await press('up'); await press('click'); // leave midway, come back
   const back = await live();
   report('Leave and come back', back.on && back.id === first && back.cards.length > 0, 'the same session is still there, with its answers');
   const refused = await fetch(`http://127.0.0.1:${RELAY}/api/live?deviceId=laptop`, { headers: { Authorization: 'Bearer wrong' } });

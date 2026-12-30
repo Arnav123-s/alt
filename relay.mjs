@@ -16,6 +16,7 @@ import { createAsk } from './ask.mjs';
 import { createPlan } from './plan.mjs';
 import { asDocx } from './docx.mjs';
 import { createMaps } from './maps.mjs';
+import { createLook } from './look.mjs';
 import { createTor } from './tor.mjs';
 import { createTalk } from './talking.mjs';
 import { createWake } from './wake.mjs';
@@ -28,7 +29,7 @@ const hash = (s) => createHash('sha256').update(String(s)).digest();
 const same = (a, b) => timingSafeEqual(hash(a), hash(b));
 
 export function createRelay({
-  deviceId, deviceName, token, cwd, terminalUrl, terminalToken, agents, live, talk, wake, t3, ask, strong, browse, maps, tor, torFirst = false,
+  deviceId, deviceName, token, cwd, terminalUrl, terminalToken, agents, live, talk, wake, t3, ask, strong, browse, maps, tor, look, torFirst = false,
   site = '', phoneDevices = () => [], codeMs = 600_000,
   loadSessions = () => ({}), saveSessions = () => {},
   approvalMs = 60_000, quietMs = 20_000, retryMs = 1500, providersMs = 60_000, answerMs = 22_000,
@@ -195,7 +196,7 @@ export function createRelay({
     async 'GET /api/state'() {
       const ids = await readyProviders();
       return {
-        deviceId, deviceName, can: { talk: !!live && !live.view().setup, wake: !!wake && !!talk && !talk.ready(), ask: !!ask?.state().ready, browse: !!browse?.state().ready, maps: !!maps, private: tor?.can() ? (torFirst ? 2 : 1) : 0 }, terminal: !!ids, voice: talk ? talk.ready() : 'It is not set up on this computer.',
+        deviceId, deviceName, can: { talk: !!live && !live.view().setup, wake: !!wake && !!talk && !talk.ready(), ask: !!ask?.state().ready, browse: !!browse?.state().ready, maps: !!maps, look: !!(tor?.can() && look?.can()), private: tor?.can() ? (torFirst ? 2 : 1) : 0 }, terminal: !!ids, voice: talk ? talk.ready() : 'It is not set up on this computer.',
         agents: [...(t3 ? [t3.state()] : []), ...[ask, strong, browse].filter(Boolean).map((a) => a.state()), ...agents.map((a) => {
           const chat = chats.get(a.id);
           const p = current(chat);
@@ -245,7 +246,7 @@ export function createRelay({
       const agent = isT3(body.agent) || isAsk(body.agent) ? null : find(body);
       const text = typeof body.text === 'string' ? body.text.trim() : '';
       if (!text || text.length > MAX_TEXT) throw new Refuse(400, 'Write a message first.');
-      if (isAsk(body.agent)) { here(body.deviceId); const a = askers[body.agent]; if (body.fresh === true) a.fresh(); await a.send(text, body.from === 'ask' && a === strong ? { before: ask.thread() } : {}); return { status: 202, ok: true, fresh: false }; }
+      if (isAsk(body.agent)) { here(body.deviceId); const a = askers[body.agent]; if (body.fresh === true) a.fresh(); await a.send(text, { ...(body.from === 'ask' && a === strong && { before: ask.thread() }), ...(typeof body.model === 'string' && { model: body.model }), better: body.better === true }); return { status: 202, ok: true, fresh: false }; }
       if (!agent) { here(body.deviceId); await t3.send(body.sessionId, text); return { status: 202, ok: true, fresh: false }; }
       if (!agent.provider) throw new Refuse(409, agent.how || 'Not set up yet.');
       const ids = await readyProviders();
@@ -282,7 +283,7 @@ export function createRelay({
       return { ok: true };
     },
     async 'POST /api/new'(body) {
-      if (isAsk(body.agent)) { here(body.deviceId); askers[body.agent].fresh(); askers[body.agent].warm(); return { ok: true }; }
+      if (isAsk(body.agent)) { here(body.deviceId); askers[body.agent].fresh(); askers[body.agent].warm(body.model); return { ok: true }; }
       const agent = find(body);
       chats.get(agent.id)?.stop.abort();
       chats.delete(agent.id);
@@ -362,6 +363,11 @@ export function createRelay({
     routes['POST /api/private/ready'] = async (body) => { here(body.deviceId); return tor.ready(); };
     routes['POST /api/private/ask'] = async (body) => { here(body.deviceId); return tor.ask(body); };
     routes['POST /api/private/page'] = async (body) => { here(body.deviceId); return tor.page(body); };
+    // A page as it looks. It opens when you ask for it and is closed when you leave it.
+    if (look?.can()) {
+      routes['POST /api/private/look'] = async (body) => { here(body.deviceId); return look.see({ url: body.url, y: body.y, press: body.press }); };
+      routes['POST /api/private/leave'] = async (body) => { here(body.deviceId); return look.leave(); };
+    }
   }
 
   // Even AI's "Custom Agent" talks to this address. One agent there reaches every
@@ -482,6 +488,7 @@ export function createRelay({
       const ending = Promise.all([live?.close(), ask?.close(), strong?.close(), browse?.close()]);
       talk?.close();
       wake?.close();
+      look?.close();
       tor?.close();
       clearInterval(watchdog);
       for (const c of chats.values()) c.stop.abort();
@@ -553,12 +560,17 @@ Answer in plain text under 60 words, answer first, no markdown. Just talk: do no
   // Browses the web for you, on the cheapest model that did it well. It reads pages through Tor, and gets nothing of yours but the question.
   const browse = createAsk({ id: 'browse', name: 'Browse', hermes: createHermes({ profile: answer, cwd: room('browse'), conversations: 2, ...config.browse }), ready: () => noHermes() || (tor?.can() ? '' : 'Tor is not on this computer yet.'), open: (q) => tor.page(q), prepare: () => tor.ready().catch(() => {}), ms: 180_000, callMs: 75_000 });
   const strong = createAsk({ id: 'strong', name: 'Ask strong', helper: browse, hermes: thinker, plan, store, memory, ready: noHermes, ms: 300_000 });
-  const ask = createAsk({ helper: browse, store, hermes: createHermes({ profile: answer, cwd: room('ask'), effort: 'high', hedgeMs: 0, ...config.ask }), memory, ready: noHermes, near: () => (live.view().live?.on && !live.view().live.demo && answerer.free() ? answerer : null) });
+  // One chat, and you pick the AI. Another one (ChatGPT, once Hermes is signed in to it) is one more line in "models" in the private settings.
+  const own = [{ id: 'deepseek', name: 'DeepSeek', about: 'Thinks longer', model: 'opencode-go:deepseek-v4.1-flash', effort: 'max' }, ...(config.models ?? [])].filter((m) => /^[a-z0-9-]{1,30}$/.test(m.id ?? '') && m.name && m.model);
+  const models = [{ id: 'muse', name: 'Muse', about: 'Quick, for everyday', hermes: createHermes({ profile: answer, cwd: room('ask'), effort: 'high', hedgeMs: 0, ...config.ask }), ms: 90_000 },
+    ...own.map((m) => ({ id: m.id, name: m.name, about: m.about, ms: 300_000, hermes: createHermes({ profile: answer, cwd: room(`ask-${m.id}`), model: m.model, effort: m.effort ?? '' }) })),
+    { id: 'kimi', name: best.name ?? 'Kimi', about: 'The strongest, and it draws', hermes: thinker, plan, ms: 300_000 }];
+  const ask = createAsk({ models, usage: plan, helper: browse, store, memory, ready: noHermes, near: () => (live.view().live?.on && !live.view().live.demo && answerer.free() ? answerer : null) });
   // Hearing its name already wakes the helper, for an order in words our own rules do not know.
   let warmed = 0;
   const wake = createWake({ ready: ears.ready, makeEar: ears.makeEar, onName: () => { if (noHermes() || Date.now() - warmed < 60_000) return; warmed = Date.now(); ask.warm(); } });
   const relay = createRelay({
-    ...config, live, talk, wake, ask, strong, browse, maps: createMaps(), tor, torFirst: config.tor === 'first', site: join(here, 'app', 'dist'),
+    ...config, live, talk, wake, ask, strong, browse, maps: createMaps(), tor, look: tor && createLook({ ready: () => tor.ready() }), torFirst: config.tor === 'first', site: join(here, 'app', 'dist'),
     // What a phone gets when it joins: this computer, and any other in devices.json with an address of its own.
     phoneDevices: () => [...(config.address ? [{ id: config.deviceId, name: config.deviceName, url: config.address, token: config.token }] : []),
       ...JSON.parse(existsSync(join(home, 'devices.json')) ? readFileSync(join(home, 'devices.json'), 'utf8') : '[]').filter((d) => d.id !== config.deviceId && d.token && /^https:/.test(d.url ?? ''))],

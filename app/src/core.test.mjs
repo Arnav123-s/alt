@@ -76,7 +76,7 @@ test('tools that are not running explain why and cannot be messaged', () => {
   const r = walk(s, 'Codex'); assert.equal(view(r).body, 'Start it first'); assert.equal(view(r).items.length, 0);
 });
 test('the first screen is Listen, T3 Code and Ask, and what is not set up says so', () => {
-  const s = boot('laptop'); assert.deepEqual(view(s).items.map((i) => i.label), ['Listen', 'T3 Code', 'Ask', 'Ask strong', 'Maps', 'Options', 'Close G2 Hub']);
+  const s = boot('laptop'); assert.deepEqual(view(s).items.map((i) => i.label), ['Listen', 'T3 Code', 'Ask', 'Maps', 'Options', 'Close G2 Hub']);
   const r = tap(s, 'Ask'); assert.equal(r.effect, null); assert.match(view(r.state).body, /not set up/);
   assert.match(view(withLive(s, heard({ seconds: 125 }))).about, /Listening, 2 min/);
 });
@@ -643,16 +643,18 @@ test('one tap on the map: a short list; it goes away by itself, and the way goes
 
 const hit = (s, label) => (label ? tap(s, label) : update(s, { type: 'tap', now: now += 2000 }));
 const USED = { used: 3, of: 30, plan: { hours: 4, week: 2, month: 1 } }, strongOne = (o) => ai({ id: 'strong', name: 'Ask strong', chat: true, quick: true, canSave: true, strong: USED, ...o });
-const twoAsks = (quick, strong) => boot('laptop', { laptop: on(done({ canSave: true, ...quick }), strongOne(strong)) });
+const MINDS = [{ id: 'muse', name: 'Muse', about: 'Quick, for everyday' }, { id: 'deepseek', name: 'DeepSeek', about: 'Thinks longer' }, { id: 'kimi', name: 'Kimi', about: 'The strongest, and it draws', strong: true }];
+const twoAsks = (quick) => boot('laptop', { laptop: on(done({ canSave: true, by: 'muse', models: MINDS, usage: USED, ...quick }), strongOne()) });
 const inOne = (s, agent) => ({ ...s, stack: [{ name: 'home', key: 'Ask' }, { name: 'chat', device: 'laptop', agent, page: 0 }] }), names = (s) => view(s).items.map((i) => i.label);
 test('Ask: a tap on an answer opens a short list; Ask more talks at once; an empty chat talks on the first tap', () => {
-  const s = hit(inOne(twoAsks(), 'ask')).state; assert.deepEqual(names(s), ['Ask more', 'Stronger answer', 'Save', 'Delete']); const more = hit(s, 'Ask more'); assert.equal(screen(more.state).name, 'chat'); assert.deepEqual(more.effect, { do: 'talk', what: 'start', device: 'laptop', agent: 'ask' });
+  const s = hit(inOne(twoAsks(), 'ask')).state; assert.deepEqual(names(s), ['Ask more', 'Stronger answer', 'AI: Muse', 'Save', 'Delete']); const more = hit(s, 'Ask more'); assert.equal(screen(more.state).name, 'chat'); assert.deepEqual(more.effect, { do: 'talk', what: 'start', device: 'laptop', agent: 'ask' });
   assert.equal(hit(inOne(twoAsks({ status: 'idle', asked: '', reply: '' }), 'ask')).effect.what, 'start'); assert.equal(hit(inOne(twoAsks({ reply: '', error: 'No answer came.' }), 'ask')).effect.what, 'start', 'after a failure too');
 });
-test('Ask: a stronger answer goes to the strong chat with the same question, and the numbers show before you choose', () => {
+test('Ask: a stronger answer comes in the same chat, and the numbers show before you choose', () => {
   let s = hit(inOne(twoAsks(), 'ask')).state; s = update(s, { type: 'swipe', by: 1, now: now += 2000 }).state; assert.match(view(s).body, /3 of 30/); assert.match(view(s).body, /5 hours 4%, week 2%, month 1%/);
-  const r = hit(s, 'Stronger answer'); assert.deepEqual(r.effect, { do: 'send', device: 'laptop', agent: 'strong', from: 'ask', text: 'Why green?' }); assert.deepEqual(r.state.stack.map((x) => x.agent ?? x.name), ['home', 'strong']); assert.match(view(r.state).title, /3\/30 today, plan 4%/);
-  assert.match(view(inOne(boot('laptop', { laptop: on(strongOne({ strong: { used: 0, of: 30, plan: null } })) }), 'strong')).title, /0\/30 today$/, 'unknown is not shown as 0%'); assert.equal(boot('laptop', { laptop: on(done()) }) && names(hit(inOne(boot('laptop', { laptop: on(done()) }), 'ask')).state).includes('Stronger answer'), false);
+  const r = hit(s, 'Stronger answer'); assert.deepEqual(r.effect, { do: 'send', device: 'laptop', agent: 'ask', model: 'kimi', better: true, text: 'Why green?' }); assert.deepEqual(r.state.stack.map((x) => x.agent ?? x.name), ['home', 'ask']);
+  const kimi = (usage) => ({ ...inOne(twoAsks({ by: 'kimi', usage }), 'ask'), model: 'kimi' }); assert.match(view(kimi(USED)).title, /Kimi   3\/30 today, plan 4%/); assert.equal(names(hit(kimi(USED)).state).includes('Stronger answer'), false);
+  assert.match(view(kimi({ used: 0, of: 30, plan: null })).title, /0\/30 today$/, 'unknown is not shown as 0%'); assert.equal(boot('laptop', { laptop: on(done()) }) && names(hit(inOne(boot('laptop', { laptop: on(done()) }), 'ask')).state).includes('Stronger answer'), false);
 });
 test('Ask: delete waits 5 seconds, one tap takes it back, and afterwards nothing of it is on the lens', () => {
   const s = hit(hit(inOne(twoAsks(), 'ask')).state, 'Delete').state; assert.equal(hit(s).state.due, null); assert.match(view(hit(s).state).body, /Chlorophyll/, 'still there');
@@ -660,20 +662,30 @@ test('Ask: delete waits 5 seconds, one tap takes it back, and afterwards nothing
   assert.deepEqual(hit(hit(inOne(twoAsks(), 'ask')).state, 'Save').effect, { do: 'chat', what: 'save', device: 'laptop', agent: 'ask' }); assert.ok(names(hit(inOne(twoAsks({ saved: true }), 'ask')).state).includes('Saved')); assert.equal(names(hit(inOne(twoAsks({ canSave: false }), 'ask')).state).includes('Save'), false);
 });
 test('a drawing is the page after the words, fits the lens, and leaves with one swipe', () => {
-  const s = inOne(twoAsks({}, { status: 'done', asked: 'How far?', reply: '35 metres.', drawing: 2 }), 'strong'); assert.equal(view(s).drawing, undefined); assert.match(view(s).chat.bar, /drawing/); const d = update(s, { type: 'swipe', by: 1 }).state; assert.deepEqual(view(d).drawing, { device: 'laptop', agent: 'strong', n: 2 });
+  const s = inOne(twoAsks({ by: 'kimi', status: 'done', asked: 'How far?', reply: '35 metres.', drawing: 2 }), 'ask'); assert.equal(view(s).drawing, undefined); assert.match(view(s).chat.bar, /drawing/); const d = update(s, { type: 'swipe', by: 1 }).state; assert.deepEqual(view(d).drawing, { device: 'laptop', agent: 'ask', n: 2 });
   const p = draw(view(d), 'laptop'); assert.equal(p.imageObject.length, 4); assert.equal(p.containerTotalNum, p.textObject.length + 4); for (const b of p.imageObject) assert.ok(b.width <= 288 && b.height <= 144 && b.xPosition + b.width <= 576 && b.yPosition + b.height <= 288);
-  assert.equal(view(update(d, { type: 'swipe', by: -1 }).state).drawing, undefined); assert.deepEqual(names(hit(d).state), ['Ask more', 'See the drawing', 'Save', 'Delete']); assert.ok(view(hit(hit(s).state, 'See the drawing').state).drawing);
+  assert.equal(view(update(d, { type: 'swipe', by: -1 }).state).drawing, undefined); assert.deepEqual(names(hit(d).state), ['Ask more', 'See the drawing', 'AI: Muse', 'Save', 'Delete']); assert.ok(view(hit(hit(s).state, 'See the drawing').state).drawing);
 });
 test('Listen: a strong answer is one choice in the list, only where there is a strong one, and goes on listening', () => {
   const l = withLive(twoAsks(), heard({})), open = (s) => hit({ ...s, stack: [{ name: 'home' }, { name: 'liveview', device: 'laptop' }] }).state; assert.equal(names(open(l))[1], 'Strong answer'); const r = hit(open(l), 'Strong answer'); assert.equal(r.effect.what, 'help'); assert.equal(r.effect.strong, true); assert.equal(screen(r.state).name, 'liveview');
   assert.equal(names(open(withLive(boot('laptop'), heard({})))).includes('Strong answer'), false);
 });
 test('by voice: ask strong, a stronger answer, save and delete this chat', () => {
-  const say = (s, text) => update(s, { type: 'order', text, now: now += 2000 }), s = inOne(twoAsks(), 'ask'); assert.deepEqual(say(s, 'ask strong why the sky is blue').effect, { do: 'send', device: 'laptop', agent: 'strong', text: 'why the sky is blue' });
-  assert.equal(say(s, 'stronger answer').effect.from, 'ask'); assert.equal(say(s, 'save this chat').effect.what, 'save'); assert.equal(say(s, 'delete this chat').state.due.act.what, 'delete'); assert.equal(say(boot('laptop'), 'delete this chat').state.due, null); assert.match(say(boot('laptop'), 'save it').state.note, /no chat/);
+  const say = (s, text) => update(s, { type: 'order', text, now: now += 2000 }), s = inOne(twoAsks(), 'ask'); assert.deepEqual(say(s, 'ask strong why the sky is blue').effect, { do: 'send', device: 'laptop', agent: 'ask', model: 'kimi', text: 'why the sky is blue' });
+  assert.deepEqual([say(s, 'stronger answer').effect.model, say(s, 'stronger answer').effect.better], ['kimi', true]); assert.equal(say(s, 'save this chat').effect.what, 'save'); assert.equal(say(s, 'delete this chat').state.due.act.what, 'delete'); assert.equal(say(boot('laptop'), 'delete this chat').state.due, null); assert.match(say(boot('laptop'), 'save it').state.note, /no chat/);
 });
 test('a page ends between two lines, not inside a sum, and nothing is lost', () => {
   const text = 'About 35 metres, and it gets about 5.1 metres high.\n\nSpeed up: 20 x sin 30 = 10 m/s\nTime in the air: 2 x 10 / 9.81 = 2.04 s\nDistance: 17.3 m/s x 2.04 s = 35.3 m\n\nFrom: general knowledge', all = pages(text, ROOM.chat);
   assert.equal(all.join(''), text); assert.ok(all.length > 1); assert.ok(all.some((p) => p.includes('= 35.3 m'))); for (const p of all) assert.ok(lineCount(p, ROOM.chat) <= ROOM.chat.rows);
   assert.match(view(hit(hit(inOne(twoAsks(), 'ask')).state, 'Delete').state).chat.bar, /cancel/);
+});
+test('Ask: you pick the AI in one chat, by touch or by voice, and it is remembered', () => {
+  const say = (s, text) => update(s, { type: 'order', text, now: now += 2000 }), s = inOne(twoAsks(), 'ask'), empty = inOne(twoAsks({ status: 'idle', asked: '', reply: '' }), 'ask'); assert.match(view(s).title, /^Ask   Muse   plan 4%$/); assert.match(view(empty).chat.bar, /Swipe: other AI/); assert.match(view(empty).body, /Muse\. Quick[\s\S]*month 1%/);
+  const list = update(empty, { type: 'swipe', by: 1, now: now += 2000 }).state; assert.deepEqual(names(list), ['Muse', 'DeepSeek', 'Kimi']); const r = hit(list, 'DeepSeek'); assert.deepEqual(r.effect, { do: 'save', model: 'deepseek' }); assert.equal(screen(r.state).name, 'chat'); assert.match(view(r.state).title, /DeepSeek/); assert.equal(hit(r.state).effect.what, 'start', 'the next tap talks');
+  const later = hit(hit(s).state, 'AI: Muse').state; assert.equal(view(later).items[view(later).pick].label, 'Muse'); assert.equal(screen(hit(later, 'Kimi').state).name, 'chat'); assert.match(view(hit(later, 'Kimi').state).body, /Chlorophyll/, 'the chat stays');
+  for (const [words, id] of [['use deepseek', 'deepseek'], ['Switch to Deep Seek.', 'deepseek'], ['use Kimi', 'kimi'], ['switch to Kimmy', 'kimi']]) if (id) assert.deepEqual(say(s, words).effect, { do: 'save', model: id }, words);
+  const opened = say(s, 'open ask strong'); assert.equal(opened.state.model, 'kimi'); assert.equal(opened.effect.keep?.model ?? opened.effect.model, 'kimi', 'kept too'); assert.match(view(inOne({ ...s, model: start({ devices: s.devices, model: 'deepseek' }).model }, 'ask')).title, /DeepSeek/, 'still there after a restart');
+  assert.equal(say(s, 'ask Kimmy why the sky is blue').effect.model, 'kimi'); for (const words of ['use', 'choose the AI', 'which model', 'change the model']) assert.equal(screen(say(s, words).state).name, 'models', words);
+  assert.equal(say(s, 'ask Kimi why the sky is blue').effect.model, 'kimi'); assert.equal(say(s, 'ask Kimi why the sky is blue').state.model, undefined, 'only this once'); assert.match(say(s, 'use ChatGPT').state.note, /ChatGPT is not in Ask yet/); assert.equal(say(s, 'use ChatGPT').effect, null);
+  assert.match(view(hit(update(boot('laptop', { laptop: on(done({ canSave: true })) }), { type: 'act', act: { do: 'go', to: { name: 'chat', device: 'laptop', agent: 'ask', page: 0 } }, now: now += 2000 }).state).state).items.map((i) => i.label).join(), /Ask more/, 'a computer that offers no choice still works');
 });

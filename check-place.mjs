@@ -33,7 +33,7 @@ try {
   await tell('Network.enable'); await until('Home', async () => (await text())?.includes('G2 Hub'));
   // The made-up position.
   await js(`(() => { const w = window.flutter_inappwebview, real = w.callHandler.bind(w); window.mics = []; w.callHandler = async (name, m) => (/audioControl/.test(m) ? (window.mics.push(/true/.test(m)), true) : /getAppLocation/.test(m) ? { latitude: 52.5163, longitude: 13.3777, accuracy: 5 } : /AppLocationUpdates/.test(m) ? true : real(name, m)); })()`);
-  await wait(1500); for (let i = 0; i < 4; i++) await press('down'); await press('click'); await press('down'); await press('click'); await press('click'); await press('up');
+  await wait(1500); for (let i = 0; i < 3; i++) await press('down'); await press('click'); await press('down'); await press('click'); await press('click'); await press('up');
   report('Maps opens without a computer, going by car', await until('Maps', async () => (await text()).startsWith('Maps')), (await text()).replace(/\n+/g, ' '));
   report('The phone page offers a box to type in', await js(`!document.getElementById('ask').hidden && document.getElementById('message').placeholder`)); await shot('1-maps');
   await js(`document.getElementById('message').value = 'Berlin Zoo'; document.getElementById('ask').requestSubmit()`);
