@@ -22,14 +22,14 @@ try {
   run('node relay.mjs', here); run(`npx vite --port ${SCREENS} --bypass-lock`, join(here, 'app')); await up(`http://127.0.0.1:${RELAY}/api/live`, { headers: { Authorization: `Bearer ${token}` } }); await up(`http://127.0.0.1:${SCREENS}/setup.json`);
   const glasses = run(`evenhub-simulator --aid no-such-microphone --automation-port ${SIM} http://127.0.0.1:${SCREENS}/?bluetooth`, here); await up(`${sim}/screenshot/glasses`); await wait(4500);
   caption = 'Test copy, nothing set up. Home: swipe to move, tap to choose'; await roll(1.5); for (let i = 0; i < 3; i++) await tap('down', 0.9);
-  caption = 'Maps: a pretend drive in Chicago, on the real street map'; await tap('click', 1.4); await tap('down', 1.4); await tap('click', 1.4); await tap('click', 1.4); for (let i = 0; i < 5; i++) await tap('down', 1); // By: walk, bike, drive
+  caption = 'Maps: a pretend drive in Chicago, on the real street map'; await tap('click', 1.4); await tap('down', 1.4); await tap('click', 1.4); await tap('click', 1.4); for (let i = 0; i < 6; i++) await tap('down', 1); // By: walk, bike, drive
  
   await press('click'); for (let i = 0; i < 60 && !route(await picture()); i++) await wait(400); await roll(20); await tap('down', 2.5); await tap('click', 2.5);
   await press('double_click'); await wait(500); caption = 'Double tap: Home. The way goes on, and one tap goes back to it'; await tap('double_click', 3); await tap('click', 3); await tap('double_click', 1); await tap('down', 2.5);
   end(glasses); await wait(800);
   run(`evenhub-simulator --aid no-such-microphone --automation-port ${SIM} http://127.0.0.1:${SCREENS}/?bluetooth`, here); await up(`${sim}/screenshot/glasses`); await wait(4500);
   caption = 'Listen, demo talk: subtitles, answers and word cards'; await tap('click', 1.2);
-  for (let i = 0; i < 3; i++) await tap('down', 0.6); await tap('click', 16); // the fourth row: Try the demo
+  for (let i = 0; i < 2; i++) await tap('down', 0.6); await tap('click', 16); // the third row: Try the demo
   end(all.pop()); await wait(800);
   run(`evenhub-simulator --automation-port ${SIM} http://127.0.0.1:${SCREENS}/gallery.html`, here); await up(`${sim}/screenshot/glasses`); await wait(3500);
   const say = { talk: '', note: 'Listen: the note it writes while you listen', chats: 'T3 Code: your chats (made-up words)', chat: 'T3 Code: read one, then tap and talk (made-up words)', approve: 'T3 Code: allow or deny (made-up words)', 'new-chat': 'T3 Code: new chat, with AI, model and effort', ask: 'Ask: a quick question (made-up words)', drive: 'Maps: driving, with speed, limit and cameras (made-up road)', 'trip-board': 'Maps: trains and buses (made-up trip)' };

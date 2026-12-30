@@ -2,6 +2,7 @@
 // Hermes asks OpenCode for that itself (`hermes usage`), so your key is never touched here.
 import { execFile } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { hermesCommand } from './hermes.mjs';
 import { Refuse } from './refuse.mjs';
 import { day } from './store.mjs';
 
@@ -13,7 +14,7 @@ export function readUsage(text) {
 }
 export function createPlan({
   file, profile, perDay = 30, stopAt = 80, freshMs = 120_000, oldMs = 15 * 60_000, waitMs = 10_000, now = Date.now,
-  read = () => new Promise((yes, no) => execFile('hermes', ['-p', profile, 'usage', '--json'], { windowsHide: true, timeout: 40_000 }, (e, out) => (e ? no(e) : yes(out)))),
+  read = () => new Promise((yes, no) => execFile(hermesCommand(), ['-p', profile, 'usage', '--json'], { windowsHide: true, timeout: 40_000 }, (e, out) => (e ? no(e) : yes(out)))),
 }) {
   let used = null, at = -Infinity, reading = null, ever = false;
   const count = () => { try { const x = JSON.parse(readFileSync(file, 'utf8')); return x.day === day(now()) ? x.count : 0; } catch { return 0; } };

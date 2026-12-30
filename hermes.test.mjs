@@ -1,10 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createHermes } from './hermes.mjs';
+import { createHermes, hermesCommand } from './hermes.mjs';
+
+test('the command of the Hermes app wins over an older one on PATH', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'g2-cmd-')), apps = join(dir, 'Microsoft', 'WindowsApps'); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.equal(hermesCommand(dir), 'hermes');
+  mkdirSync(apps, { recursive: true }); writeFileSync(join(apps, 'hermes.exe'), '');
+  assert.equal(hermesCommand(dir), join(apps, 'hermes.exe'));
+});
 
 // A pretend Hermes that speaks the same language over the same kind of pipe.
 const FAKE = `let n=0;const w=(o)=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',...o})+'\\n');const off=new Map();let asked=null;

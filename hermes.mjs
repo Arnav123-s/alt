@@ -1,16 +1,24 @@
 // Talks to one Hermes agent through its own link for editors (ACP): a private pipe on this
 // computer, with no key and no open port. Several conversations stay open and take turns.
 import { spawn, spawnSync, execFile } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { lstatSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+// The command that belongs to the Hermes app. An older install can come first on PATH and no longer start (the HP, 2026-12-30).
+// It is a Windows app alias: existsSync says no to it, lstat finds it.
+export function hermesCommand(local = process.env.LOCALAPPDATA ?? '') {
+  const own = join(local, 'Microsoft', 'WindowsApps', 'hermes.exe');
+  try { lstatSync(own); return own; } catch { return 'hermes'; }
+}
 
 const plainKill = (p) => { if (p.exitCode === null) { if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(p.pid), '/T', '/F'], { windowsHide: true }); else p.kill(); } };
 
 export function createHermes({
   profile, cwd, model = '', effort = '', conversations = 1, quick = 0, toldMs = 200, freshAfter = 20, hedgeMs = 0, warmUp = '', restMs = 10 * 60_000, onPermission,
-  run = () => spawn('hermes', ['-p', profile, 'acp'], { cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }),
+  run = () => spawn(hermesCommand(), ['-p', profile, 'acp'], { cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }),
   // Our conversations are only a tool: remove exactly the ones made in our own folder.
-  remove = (id) => new Promise((r) => execFile('hermes', ['-p', profile, 'sessions', 'delete', '--yes', id], { windowsHide: true, timeout: 60_000 }, () => r())),
-  tidy = () => new Promise((r) => execFile('hermes', ['-p', profile, 'sessions', 'prune', '--source', 'local', '--cwd', cwd, '--yes'], { windowsHide: true, timeout: 60_000 }, () => r())),
+  remove = (id) => new Promise((r) => execFile(hermesCommand(), ['-p', profile, 'sessions', 'delete', '--yes', id], { windowsHide: true, timeout: 60_000 }, () => r())),
+  tidy = () => new Promise((r) => execFile(hermesCommand(), ['-p', profile, 'sessions', 'prune', '--source', 'local', '--cwd', cwd, '--yes'], { windowsHide: true, timeout: 60_000 }, () => r())),
 }) {
   // quick: how many may answer at the same time; the others are spares. One that looks something up on the web does not count, nor one whose
   // words are all here: Hermes keeps it about 2.3 s longer (measured 2026-12-30), and closes one at a time, so more at once is slower, not faster.

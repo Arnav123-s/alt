@@ -168,8 +168,9 @@ async function watch(on) {
   watching = on;
   if (on) { if (!await bridge.startAppLocationUpdates({ accuracy: AppLocationAccuracy.High, distanceFilter: 3, intervalMs: 1000 })) watching = false; } else await bridge.stopAppLocationUpdates();
 }
-async function whereNow() {
-  if (state.here && Date.now() - fixed < 20_000 && !walking) return state.here;
+// fresh: for saving a place. Twenty seconds ago you may have been round the corner.
+async function whereNow(fresh = false) {
+  if (!fresh && state.here && Date.now() - fixed < 20_000 && !walking) return state.here;
   const here = position(await bridge.getAppLocation({ accuracy: AppLocationAccuracy.High, timeoutMs: 12_000 }));
   if (!here) throw new Error(NO_PLACE);
   state = update(state, { type: 'here', here, now: Date.now() }).state; fixed = Date.now();
@@ -290,7 +291,7 @@ const showLive = (device, value) => { state = update(state, { type: 'data', key:
 function restMic(device, l) {
   const rest = !!l?.paused && !heyName();
   if (mic?.kind !== 'live' || mic.device.id !== device.id || !l?.on || rest === !!mic.rest) return;
-  mic.rest = rest; mic.heard = Date.now(); bridge.audioControl(!rest, source());
+  mic.rest = rest; mic.heard = Date.now(); bridge.audioControl(!rest, AudioInputSource.Glasses);
 }
 async function micOn(device, kind = 'live') {
   if (mic?.kind === 'wake') await hush();
@@ -314,15 +315,14 @@ async function micOn(device, kind = 'live') {
     else if (state.talk?.phase === 'listening') { state = update(state, { type: 'talk', value: { ...state.talk, text: j.text } }).state; render(); }
   };
   const own = mic = { device, kind, sender: createSender(post, { mostS: kind === 'live' ? 2 : 30 }), heard: Date.now(), reached: Date.now(), order: kind === 'live' ? state.data[`live:${device.id}`]?.live?.order?.n ?? -1 : -1 };
-  if (!await bridge.audioControl(true, source())) { micOff(own); throw new Error('The microphone did not start'); }
+  if (!await bridge.audioControl(true, AudioInputSource.Glasses)) { micOff(own); throw new Error('The microphone did not start'); }
   return own;
 }
-const source = () => (state.mic === 'phone' ? AudioInputSource.Phone : AudioInputSource.Glasses);
-// Reopen a microphone that went quiet, or that should be the other one. The talk goes on.
+// Reopen a microphone that went quiet. The talk goes on.
 async function micAgain() {
   if (!mic || mic.opening || mic.rest) return;
   const m = mic; m.opening = true; m.heard = Date.now();
-  try { await bridge.audioControl(false); if (mic === m) await bridge.audioControl(true, source()); } catch (e) { console.error('microphone', e?.message); }
+  try { await bridge.audioControl(false); if (mic === m) await bridge.audioControl(true, AudioInputSource.Glasses); } catch (e) { console.error('microphone', e?.message); }
   m.opening = false;
 }
 // This page lost the talk to another copy. Take it back when that copy is gone (no sound arrives), or when the phone
@@ -484,7 +484,7 @@ async function act(event) {
   state = r.state;
   keepRoute(); render(); leavePage();
   // Maps is open with Private on: Tor gets going now and stays, so no question waits for it.
-  if (((state.priv && ['maps', 'nearby', 'places', 'trips', 'map', 'mapdo', 'web', 'webfound', 'webpage'].includes(screen(state).name)) || (!state.plain && ['web', 'webfound'].includes(screen(state).name))) && Date.now() - warmed > 240_000) { warmed = Date.now(); secret.warm(); }
+  if (((state.priv && ['maps', 'nearby', 'places', 'trips', 'map', 'mapdo', 'saved', 'placedo', 'label', 'web', 'webfound', 'webpage'].includes(screen(state).name)) || (!state.plain && ['web', 'webfound'].includes(screen(state).name))) && Date.now() - warmed > 240_000) { warmed = Date.now(); secret.warm(); }
   // The same for the AI that browses: it needs a moment to start, so it starts when you open Web, or when you begin to ask for it.
   wakeBrowser();
   // What is about to happen, unless you tap it away first.
@@ -495,22 +495,21 @@ async function act(event) {
 async function run(e) {
   if (e.keep && typeof e.keep === 'object') { Object.assign(saved, e.keep); bridge.setLocalStorage(KEY, JSON.stringify(saved)); }
   if (e.do === 'exit') return void bridge.shutDownPageContainer(e.now ? 0 : 1);
-  if (e.do === 'save') { const { do: _, ...what } = e; Object.assign(saved, what); if (e.mic && mic) micAgain(); if (('hey' in what || 'name' in what) && mic?.kind === 'live') { const on = mic.device; call(on, '/api/live/attach', { deviceId: on.id, client: me, name: heyName() }).then((v) => showLive(on, v)).catch(() => {}); } return void bridge.setLocalStorage(KEY, JSON.stringify(saved)); }
+  if (e.do === 'save') { const { do: _, ...what } = e; Object.assign(saved, what); if (('hey' in what || 'name' in what) && mic?.kind === 'live') { const on = mic.device; call(on, '/api/live/attach', { deviceId: on.id, client: me, name: heyName() }).then((v) => showLive(on, v)).catch(() => {}); } return void bridge.setLocalStorage(KEY, JSON.stringify(saved)); }
   if (e.do === 'arrived') { halt(); return; }
   if (e.do === 'watch') { wake(); await watch(true); return explore(); }
   if (e.do === 'unhear') { const own = mic; if (own && own.kind !== 'talk') call(own.device, `/api/${own.kind}/cancel`, { deviceId: own.device.id, client: me }).catch(() => {}); return; }
   const device = state.devices.find((d) => d.id === e.device);
   // You said it in other words: an AI picks the order it means, or it is a question.
   if (e.do === 'order') { let say = ''; try { ({ say } = await call(device, '/api/order', { deviceId: e.device, text: e.text }, 28_000)); } catch (x) { console.info('order', x.message); } return act({ type: 'order', text: say || e.text, sure: true, n: e.n }); }
-  if (e.do === 'way') { if (e.places && !e.demo) { saved.places = e.places; bridge.setLocalStorage(KEY, JSON.stringify(saved)); } return way(e); }
+  if (e.do === 'way') return way(e);
   if (e.do === 'extras') return extras();
-  // You stand at your door: Home is where the phone is. Not from a rough position.
-  if (e.do === 'homehere') {
-    try { const here = await whereNow(); if (here.accuracy > 60) throw new Error('Your position is too rough here. Try near a window.'); act({ type: 'home', here }); if (state.priv) await corners(); } catch (x) { act({ type: 'said', note: x.message }); }
+  // The place is where the phone is now. Not from a rough position.
+  if (e.do === 'spot') {
+    try { const here = await whereNow(true); if (here.accuracy > 60) throw new Error('Your position is too rough here. Try near a window.'); act({ type: 'spot', here, home: e.home, tag: e.tag }); if (state.priv) await corners(); } catch (x) { act({ type: 'said', note: x.message }); }
     return;
   }
   if (e.do === 'trips') {
-    saved.places = e.places; bridge.setLocalStorage(KEY, JSON.stringify(saved));
     let value;
     try { value = (await askMaps('transit', { from: await whereNow(), to: e.to }, 30000)).trips; } catch (x) { value = x.message; }
     state = update(state, { type: 'data', key: `trips:${e.device}`, value }).state;
@@ -595,11 +594,11 @@ bridge.onEvenHubEvent((e) => {
 
 // The phone page: type a message to the AI that is open on the glasses, or the place you want to go in Maps.
 const $ = (id) => document.getElementById(id);
-function mirror(v) { if (document.hidden) return; $('where').textContent = `${v.title}`; $('text').textContent = v.chat?.asked ? `You: ${v.chat.asked}\n\n${v.body}` : v.now ? [v.now.title, v.now.answer, v.now.word, v.now.cue, v.now.subs?.join('\n')].filter(Boolean).join('\n') : v.map ? [v.map.when, v.map.step, late ? `One map picture takes ${late.toFixed(2)} s` : ''].filter(Boolean).join('\n') : [v.about, v.body].filter(Boolean).join('\n'); const at = screen(state).name; $('ask').hidden = !['chat', 'maps', 'web'].includes(at); $('message').placeholder = { maps: 'Type a place or an address', web: 'Type what to find, or an address' }[at] ?? 'Type a message'; }
+function mirror(v) { if (document.hidden) return; $('where').textContent = `${v.title}`; $('text').textContent = v.chat?.asked ? `You: ${v.chat.asked}\n\n${v.body}` : v.now ? [v.now.title, v.now.answer, v.now.word, v.now.cue, v.now.subs?.join('\n')].filter(Boolean).join('\n') : v.map ? [v.map.when, v.map.step, late ? `One map picture takes ${late.toFixed(2)} s` : ''].filter(Boolean).join('\n') : [v.about, v.body].filter(Boolean).join('\n'); const at = screen(state).name; $('ask').hidden = !['chat', 'maps', 'web', 'label'].includes(at); $('message').placeholder = { maps: 'Type a place or an address', web: 'Type what to find, or an address' }[at] ?? 'Type a message'; }
 $('ask').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const at = screen(state), box = $('message'), message = box.value.trim();
-  if (!['chat', 'maps', 'web'].includes(at.name) || !message) return;
+  if (!['chat', 'maps', 'web', 'label'].includes(at.name) || !message) return;
   box.value = '';
   // Typing instead of speaking: the microphone goes off first.
   if (state.talk) await act({ type: 'back' });

@@ -3,6 +3,7 @@ import { getTextWidth, measureTextWrap, pxTruncate } from '@evenrealities/pretex
 
 import { browser, goesTo, source, WEB, webAct, webPage, webUpdate } from './browse.mjs';
 import { AVOID, LIST_MS, WAYS, ears, mapsAct, mapsPage, mapsUpdate } from './maps.mjs';
+import { PAGES, called as placeCalled, homely, isHome, label, named } from './saved.mjs';
 import { LOW } from './minimap.mjs';
 import { command, isQuestion, NAMES } from './say.mjs';
 
@@ -15,7 +16,7 @@ export const start = (settings, now = 0) => ({
   devices: settings.devices, prompts: settings.prompts,
   device: settings.devices.some((d) => d.id === settings.device) ? settings.device : '', using: {}, // '' picks a computer by itself
   hey: settings.hey === true, dark: null, name: NAMES.includes(settings.name) ? settings.name : NAMES[0], awake: false, hears: null, due: null, wait: null, waits: 0,
-  subs: true, mic: settings.mic === 'phone' ? 'phone' : 'glasses', choice: settings.choice ?? {}, by: WAYS.includes(settings.by) ? settings.by : 'walk', avoid: AVOID.includes(settings.avoid) ? settings.avoid : 'nothing', places: settings.places ?? [], priv: settings.priv === true, bare: false, browse: settings.browse === true, plain: settings.plain === true, model: typeof settings.model === 'string' ? settings.model : undefined, miles: !!settings.miles, nav: null, here: null, hereAt: 0, hereOld: false, clock: '', battery: null, status: {}, data: {}, seen: {}, talk: null, stack: [{ name: 'home' }], note: '', since: now, revision: 0,
+  subs: true, choice: settings.choice ?? {}, by: WAYS.includes(settings.by) ? settings.by : 'walk', avoid: AVOID.includes(settings.avoid) ? settings.avoid : 'nothing', places: named(settings.places), priv: settings.priv === true, bare: false, browse: settings.browse === true, plain: settings.plain === true, model: typeof settings.model === 'string' ? settings.model : undefined, miles: !!settings.miles, nav: null, here: null, hereAt: 0, hereOld: false, clock: '', battery: null, status: {}, data: {}, seen: {}, talk: null, stack: [{ name: 'home' }], note: '', since: now, revision: 0,
 });
 export const screen = (s) => s.stack[s.stack.length - 1];
 const deviceOf = (s, id) => s.devices.find((d) => d.id === id);
@@ -245,7 +246,7 @@ function pageOf(s, d) {
       { label: 'Close G2 Hub', act: { do: 'close' }, tell: { about: 'Or double tap on this page', body: [l?.on && 'Listen stops.', s.nav && !s.nav.done && 'The directions stop.'].filter(Boolean).join('\n') || 'Nothing is running.' } },
     ] };
   }
-  if (['maps', 'nearby', 'places', 'trips', 'map', 'mapdo'].includes(at.name)) return mapsPage(s, at, base);
+  if (['maps', 'nearby', 'places', 'trips', 'map', 'mapdo', ...PAGES].includes(at.name)) return mapsPage(s, at, base);
   if (WEB.includes(at.name)) return webPage(s, at, base, ears, best);
   if (at.name === 'code') return { ...base, title: 'T3 Code', about: 'Choose a computer', items: [...s.devices.filter((x) => x.kind !== 'phone').map((x) => ({ label: x.name, act: go('tools', { device: x.id }) })), { label: 'Approvals', act: go('approvals') }, { label: 'Settings', act: go('settings') }],
     body: [...s.devices.filter((x) => x.kind !== 'phone').map((x) => `${x.name}: ${deviceState(s, x)}`), n ? `${n} waiting for your OK` : ''].filter(Boolean).join('\n') };
@@ -260,13 +261,12 @@ function pageOf(s, d) {
     const post = (what, more) => ({ do: 'live', device: at.device, what, ...more }), to = { device: at.device };
     const web = { label: 'Web', key: 'web', act: go('web', { device: best(s, 'maps').id }), tell: { about: `AI browsing is ${s.browse ? 'on' : 'off'}`, body: `Search, or say "Hey ${s.name}, browse for ...". Pages open as they look, with a computer.` } };
     if (!s.status[at.device]?.online) return { ...base, title, items: [web, { label: 'Settings', act: go('settings') }], body: `${where.name} is ${deviceState(s, where)}.` };
-    const mic = { label: `Mic: ${s.mic}`, key: 'mic', act: { do: 'mic' }, tell: { about: 'Tap to change', body: 'The glasses, or the phone lying near who speaks.' } };
     const hey = { label: `Hey ${s.name}: ${s.hey ? 'on' : 'off'}`, key: 'hey', act: { do: 'hey' }, tell: { about: 'Control it by voice', body: `Say "Hey ${s.name}, open maps". One tap cancels.\nOff saves battery: outside Listen it keeps the microphone on.` } };
     const note = { label: l?.on ? 'Note so far' : 'Last note', act: go('livenotes', { ...to, page: 0 }) };
-    if (l?.on) return { ...base, title, items: [hey, note, { label: `Subtitles: ${s.subs ? 'on' : 'off'}`, key: 'subs', act: { do: 'subs' } }, { label: `Word cards: ${l.cues ? 'on' : 'off'}`, key: 'cues', act: post('cues', { on: !l.cues }) }, mic, web, { label: 'Settings', act: go('settings') }],
+    if (l?.on) return { ...base, title, items: [hey, note, { label: `Subtitles: ${s.subs ? 'on' : 'off'}`, key: 'subs', act: { do: 'subs' } }, { label: `Word cards: ${l.cues ? 'on' : 'off'}`, key: 'cues', act: post('cues', { on: !l.cues }) }, web, { label: 'Settings', act: go('settings') }],
       right: minutes(l), about: l.demo ? 'Demo, nothing real is heard' : l.paused ? 'Paused' : '\u25cf Still listening', body: [l.demo ? '' : l.kept ? 'It will be saved in Obsidian.' : 'Nothing is being saved.', l.problem].filter(Boolean).join('\n') };
     const begin = (more) => (setup ? go('info', { title, text: `${setup}\n\nThe demo works without it.` }) : { ...go('liveview', to), load: post('start', more) });
-    return { ...base, title, items: [{ label: 'Start listening', act: begin() }, hey, ...(l ? [note] : []), mic, { label: 'Try the demo', act: { ...go('liveview', to), load: post('start', { demo: true }) } }, web, { label: 'Settings', act: go('settings') }],
+    return { ...base, title, items: [{ label: 'Start listening', act: begin() }, hey, ...(l ? [note] : []), { label: 'Try the demo', act: { ...go('liveview', to), load: post('start', { demo: true }) } }, web, { label: 'Settings', act: go('settings') }],
       about: setup ? 'Not ready yet' : l?.finishing ? 'One moment' : 'Ready', body: l?.finishing ? 'Finishing the note...' : l?.problem || setup || 'Subtitles, answers and a note.\n\nTell people you are using it.' };
   }
   // One tap in a talk: everything you can do with it, the harmless one first.
@@ -490,8 +490,10 @@ function order(s, e) {
   const at = [{ name: 'home', key: 'Maps' }, { name: 'maps', device: maps }];
   if (c.near) return act({ do: 'nearby', device: maps, kind: c.near }, at);
   if (c.ask) return ask(c.ask, c.who);
-  const by = c.by ?? s.by, tag = s.places.find((p) => p.tag?.toLowerCase() === c.place);
+  if (c.keep) { const tag = label(c.keep), home = homely(tag), to = s.nav && !s.nav.demo && s.nav.to; return act(to ? { do: 'tag', tag, home, spot: to } : { do: 'spot', tag, home }, s.nav ? [...at, { name: 'map', device: s.nav.device }] : at); }
+  const by = c.by ?? s.by, homes = s.places.filter(isHome), tag = placeCalled(s.places, c.place) ?? (c.place === 'home' && homes.length === 1 ? homes[0] : null);
   if (tag) return act({ do: 'route', device: maps, by, to: { name: tag.name, area: tag.area ?? '', lat: tag.lat, lon: tag.lon } }, at);
+  if (c.place === 'home' && homes.length) return act(go('saved', { device: maps, home: true }), at);
   if (c.place === 'home' || c.place === 'work') return say(`No ${big(c.place)} saved yet`);
   return update({ ...now, by, stack: at }, { type: 'send', agent: 'maps', device: maps, text: c.place, now: e.now });
 }
@@ -634,7 +636,6 @@ export function update(s, e) {
   if (a.do === 'dark') return moved({ dark: { n: lastAnswer(s.data[`live:${a.device}`].live)?.n ?? -1 }, stack: [{ name: 'home' }, { name: 'live', device: a.device }, { name: 'liveview', device: a.device }] });
   // Throwing a talk away cannot be undone, so it waits a moment, and one tap takes it back.
   if (a.do === 'drop') return moved({ stack: s.stack.slice(0, -1), due: { act: { do: 'live', device: a.device, what: 'stop', keep: false }, at: e.now + DUE_MS, say: 'Deleting this session' } });
-  if (a.do === 'mic') { const mic = s.mic === 'phone' ? 'glasses' : 'phone'; return { ...moved({ mic }), effect: { do: 'save', mic } }; }
   if (a.do === 'answer') return { ...moved({ stack: s.stack.slice(0, -1) }), effect: a };
   if (a.do === 'live') return { state: { ...s, note: '', since: e.now, ...(at.name === 'livedo' && { stack: a.what === 'stop' ? [{ name: 'home', key: 'Listen' }] : s.stack.slice(0, -1), revision: s.revision + 1 }) }, effect: a };
   // Nothing running: close at once. Otherwise Even asks first.

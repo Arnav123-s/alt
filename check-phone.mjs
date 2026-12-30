@@ -30,7 +30,7 @@ try {
     report(`The app itself reaches ${d.name}`, got?.startsWith(d.name), got);
   }
   // Only Maps from here: this is the real hub, so nothing here may ever start listening.
-  for (let i = 0; i < 3; i++) await press('down'); await press('click'); for (let i = 0; i < 5; i++) await press('down');
+  for (let i = 0; i < 3; i++) await press('down'); await press('click'); for (let i = 0; i < 6; i++) await press('down');
   await press('click'); let map; for (let i = 0; i < 40 && !route(map = await shot('2-maps')); i++) await wait(500);
   report('A route was drawn on the lens', route(map));
   report('No listening was started', !(await api(`/api/live?deviceId=${c.deviceId}`)).live?.on);

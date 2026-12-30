@@ -5,6 +5,9 @@ import { called, command, createCaller, isQuestion, NAMES, ORDERS } from './say.
 
 const is = (want, ...said) => { for (const x of said) assert.deepEqual(command(x), want, x); };
 test('orders in everyday words', () => {
+  is({ place: 'the planet fitness in tampa' }, 'I want to go to the planet fitness in Tampa', 'I want to go the planet fitness in Tampa.', 'I wanna go to the planet fitness in Tampa', 'I need to go to the planet fitness in Tampa', 'take me to the planet fitness in Tampa');
+  is({ route: 'stop' }, 'stop the root', 'Stop the route.');
+  is({ keep: "mom's house" }, "save this place as my mom's house", "Save this spot as mom's house."); is(null, 'I want to go over chapter two', 'save this for later');
   is({ talk: 'stop', keep: false }, "Close listening, don't save.", 'stop listening and don’t save it', 'Close listing dont save', 'please end the meeting without saving', "don't save it, just stop", 'stop recording and delete it', 'can you stop listening but do not keep it please');
   is({ talk: 'stop', keep: true }, 'Stop listening and save.', 'save it and stop', 'end the class and save the notes'); is({ talk: 'stop' }, 'Stop listening.', 'close the talk', 'turn off listening now');
   is({ talk: 'start' }, 'start listening', 'Listen.', 'take notes', 'open listen', 'start a new recording'); is({ talk: 'start', keep: false }, "start listening but don't save");

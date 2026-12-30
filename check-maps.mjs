@@ -34,7 +34,7 @@ try {
   }
   for (let i = 0; i < 3; i++) await press('down');
   await press('click'); if (CAR) { await press('down'); await press('click'); await press('click'); await press('up'); }
-  await shot('maps-1-menu'); for (let i = 0; i < (CAR ? 6 : 5); i++) await press('down'); const asked = Date.now(); await press('click');
+  await shot('maps-1-menu'); for (let i = 0; i < (CAR ? 7 : 6); i++) await press('down'); const asked = Date.now(); await press('click');
   let first; for (let i = 0; i < 40 && !route(first = await shot('maps-2-start')); i++) await wait(500);
   const quick = Date.now() - asked;
   // How smoothly it moves: different maps in five seconds, words not counted. "?bluetooth" makes the simulator as slow as real glasses were for others.

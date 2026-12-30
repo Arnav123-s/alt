@@ -59,7 +59,7 @@ async function walk() {
   await until('The simulator starting', () => get(`http://127.0.0.1:${SIM}/api/screenshot/glasses`)); await wait(3000);
   await shot('verify-1-home');
   await press('down'); await press('click'); await wait(600); await shot('verify-5-code');
-  await press('double_click'); await press('up'); await press('click'); for (let i = 0; i < 3; i++) await press('down'); await press('click'); // Listen, then Try the demo
+  await press('double_click'); await press('up'); await press('click'); for (let i = 0; i < 2; i++) await press('down'); await press('click'); // Listen, then Try the demo
   await until('The demo starting from the glasses', async () => (await live())?.on);
   const answered = await until('An answer', async () => { const l = await live(); return l?.cards.some((c) => c.kind === 'answer') && l; }, 30000);
   await wait(1500); await shot('verify-2-answer');

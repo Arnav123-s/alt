@@ -1,6 +1,7 @@
 // Maps on the glasses: say a place, pick it, follow it. Screens and rules only; the drawing of the street map
 // is in minimap.mjs, and places and routes come from mapsource.mjs.
 import { apart, cameraAhead, distance, follow, lasting, legRoute, limitAt, lost, prepare, speed } from './nav.mjs';
+import { isHome, PAGES, savedDo, savedPage, savedRows } from './saved.mjs';
 
 export const WAYS = ['walk', 'bike', 'drive', 'transit'], AVOID = ['nothing', 'tolls', 'highways'];
 const ARROWS = { left: '\u2190', right: '\u2192', 'slight-left': '\u2196', 'slight-right': '\u2197', back: '\u2193', there: '\u25cf', straight: '\u2191', round: '\u2191' };
@@ -13,23 +14,21 @@ const go = (name, more) => ({ do: 'go', to: { name, ...more } });
 const clock = (ms) => { const t = new Date(ms); return `${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}`; };
 const next = (list, x) => list[(list.indexOf(x) + 1) % list.length];
 const rides = (trip) => trip.legs.filter((l) => l.ride), lateness = (l) => (l.cancelled ? ' CANCELLED' : l.late === null ? '' : l.late > 0 ? ` +${l.late} min` : ' on time');
-const named = (p) => (p.tag ? `${p.tag}` : p.name).slice(0, 64);
+const named = (p) => (p.tag || p.name).slice(0, 64);
 
 // Only speaking a place needs a computer, to turn sound into words: the one of this page, or any other that is on.
 // Undefined: none can. Before the first answer nobody knows, so the usual one is tried.
 export const ears = (s, at) => { const list = s.devices.filter((d) => d.url); return [at.device, ...list.map((d) => d.id)].find((id) => s.status[id]?.online && !s.status[id].voice) ?? (list.some((d) => !s.status[d.id]) ? at.device : undefined); };
-const TYPE = 'No computer on: type it on the phone', SAYS = ['maps', 'web']; // pages where you say what you want
+const TYPE = 'No computer on: type it on the phone', SAYS = ['maps', 'web', 'label']; // pages where you say what you want
 // Private: what it is doing now, in a few words. bare: no computer could pass the question on, so the phone asked by itself.
-const helps = (s) => s.devices.some((d) => s.status[d.id]?.online && s.status[d.id].can?.private), home = (s) => s.places.find((p) => p.tag === 'Home');
+const helps = (s) => s.devices.some((d) => s.status[d.id]?.online && s.status[d.id].can?.private), homes = (s) => s.places.filter(isHome);
 const secrecy = (s) => (!s.priv ? { about: 'Tap to turn on', body: 'Map services then see neither your phone nor where Home is. A little slower.' }
-  : { about: s.bare || !helps(s) ? 'Phone route: they see your phone' : 'On, through Tor', body: home(s)?.open ? 'Home is too far from any street to hide.' : home(s) ? 'Home stays hidden.' : 'Home is not hidden yet: go home and tap Home is here.' });
-// Saved again close to the old spot: the same corner. A new one each time would give the real place away.
-const sameCorner = (s, tag, p) => { const old = s.places.find((x) => x.tag === tag && x.corner && apart([x.lat, x.lon], [p.lat, p.lon]) < 150); return old && { corner: old.corner, zone: old.zone }; };
-const tagged = (s, tag, { name, area = '', lat, lon }) => [{ name, area, lat, lon, tag, ...sameCorner(s, tag, { lat, lon }) }, ...s.places.filter((p) => p.tag !== tag && (p.tag || p.lat !== lat || p.lon !== lon))].sort((x, y) => !!y.tag - !!x.tag);
+  : { about: s.bare || !helps(s) ? 'Phone route: they see your phone' : 'On, through Tor', body: homes(s).some((p) => p.open) ? `${homes(s).find((p) => p.open).tag} is too far from any street to hide.` : homes(s).length ? 'Places with a name stay hidden.' : 'Home is not hidden yet: at home, open Homes and tap Home is here.' });
 
 export function mapsPage(s, at, base) {
   const nav = s.nav, miles = s.miles, far = (p) => (s.here ? distance(apart([s.here.lat, s.here.lon], [p.lat, p.lon]), miles) : ''), device = at.device;
-  const place = (p) => ({ label: named(p), key: `${p.lat},${p.lon}`, act: { do: 'route', device, to: { name: p.name, area: p.area ?? '', lat: p.lat, lon: p.lon }, by: s.by }, tell: { about: [far(p), HOW[s.by]].filter(Boolean).join('   '), body: [p.tag || p.name.length > 18 ? p.name : '', p.area].filter(Boolean).join('\n') } });
+  const place = (p) => ({ label: named(p), key: `${p.lat},${p.lon}`, act: { do: 'route', device, to: { name: p.name, area: p.area ?? '', lat: p.lat, lon: p.lon }, by: s.by }, tell: { about: [far(p), HOW[s.by]].filter(Boolean).join('   '), body: [(p.tag || p.name.length > 18) && p.name !== p.tag ? p.name : '', p.area].filter(Boolean).join('\n') } });
+  if (PAGES.includes(at.name)) return savedPage(s, at, base, { place, canSay: !!ears(s, at) });
   if (at.name === 'maps') {
     if (s.talk) return { ...base, title: 'Where to?', body: '', chat: { asked: '', said: s.talk.text || ' ', bar: { starting: 'Starting microphone...', listening: s.talk.hold ? 'Say a place. Lift your finger when done' : 'Say a place, then tap', checking: 'One moment...' }[s.talk.phase] ?? '' } };
     return { ...base, title: s.priv ? (s.bare || !helps(s) ? 'Maps   not private now' : 'Maps   private') : 'Maps', about: 'Say a place, or pick one', items: [
@@ -38,9 +37,8 @@ export function mapsPage(s, at, base) {
       { label: `By: ${s.by}`, key: 'by', act: { do: 'by' }, tell: { about: 'Tap to change', body: { drive: 'Speed, limits and fixed cameras. No live traffic. Keep your eyes on the road.', transit: 'Trains, buses and trams.' }[s.by] ?? 'Walk, bike, drive or transit.' } },
       ...(s.by === 'drive' ? [{ label: `Avoid: ${s.avoid}`, key: 'avoid', act: { do: 'avoid' }, tell: { about: 'Tap to change', body: 'Nothing, tolls or highways.' } }] : []),
       { label: 'Nearby', act: go('nearby', { device }), tell: { about: 'Food, toilets, parking...', body: 'The closest ones first.' } },
-      ...s.places.map(place),
+      ...savedRows(s, device),
       { label: `Private: ${s.priv ? 'on' : 'off'}`, key: 'priv', act: { do: 'priv' }, tell: secrecy(s) },
-      ...(home(s) ? [] : [{ label: 'Home is here', key: 'homehere', act: { do: 'homehere' }, tell: { about: 'Tap when you are at home', body: 'Saves this spot as Home, without searching for the address.' } }]),
       ...(nav ? [] : [{ label: `Try a pretend ${s.by === 'drive' ? 'drive' : 'walk'}`, key: 'pretend', act: { do: 'pretend', device }, tell: { about: `In ${PRETEND[s.by === 'drive' ? 'drive' : 'walk'].city}`, body: 'Shows how it looks, without moving.' } }]),
     ] };
   }
@@ -65,7 +63,7 @@ export function mapsPage(s, at, base) {
   const menu = [{ label: 'Stop the route', act: { do: 'unroute', device } },
     ...(trip ? [{ label: 'Newer times', act: { do: 'route', device, to: nav.to, by: 'transit' } }] : nav.demo ? [] : [{ label: 'Find the way again', act: { do: 'route', device, to: nav.to, by: nav.by } }]),
     ...(nav.others?.length ? [{ label: 'Another way', act: { do: 'other', device } }] : []),
-    ...(nav.demo ? [] : [{ label: 'Save as Home', act: { do: 'tag', tag: 'Home' } }, { label: 'Save as Work', act: { do: 'tag', tag: 'Work' } }])];
+    ...(nav.demo ? [] : [{ label: 'Save this place', act: go('label', { device, spot: nav.to }) }])];
   if (!route) return { ...base, title, menu, body: nav.why ? `${nav.why}\n\nDouble tap to pick another place.` : 'Finding the way...' };
   if (nav.done) return { ...base, title, menu, about: 'You are there', body: 'Double tap: Home.' };
   if (trip) {
@@ -134,7 +132,7 @@ export function mapsUpdate(s, e, { at, moved }) {
   if (e.type === 'said') return { state: { ...s, note: e.note, since: e.now, revision: s.revision + 1 }, effect: null };
   // The corner that stands in for Home or Work, chosen once and kept.
   if (e.type === 'corner') { const places = s.places.map((p) => (p.tag === e.place.tag && p.lat === e.place.lat && p.lon === e.place.lon ? { ...p, ...e.more } : p)); return { state: { ...s, places }, effect: { do: 'save', places } }; }
-  if (e.type === 'home') { const places = tagged(s, 'Home', { name: 'Home', lat: e.here.lat, lon: e.here.lon }); return { ...moved({ places, note: 'Saved as Home' }), effect: { do: 'save', places } }; }
+  const kept = savedDo(s, e, { at, moved }); if (kept) return kept;
   if (e.type === 'extras') return s.nav?.route?.id === e.id ? { state: { ...s, nav: { ...s.nav, route: { ...s.nav.route, limits: e.limits, cameras: e.cameras } } }, effect: null } : same;
   if (e.type === 'send' && e.agent === 'maps') return { ...moved({ talk: null, data: { ...s.data, [`places:${e.device}`]: undefined }, stack: [...s.stack, { name: 'places', device: e.device, text: e.text }] }), effect: { do: 'places', device: e.device, text: e.text } };
   if (SAYS.includes(at.name) && ['hold', 'lift'].includes(e.type)) {
@@ -142,7 +140,7 @@ export function mapsUpdate(s, e, { at, moved }) {
     const to = { do: 'talk', device: s.talk ? at.device : device, agent: at.name };
     if (e.type === 'hold') return s.talk ? { state: { ...s, talk: { ...s.talk, hold: true } }, effect: null } : { state: { ...s, note: '', since: e.now, stack: top({ device }), talk: { phase: 'starting', text: '', hold: true } }, effect: { ...to, what: 'start' } };
     if (!s.talk?.hold) return same;
-    if (s.talk.phase === 'starting') return { state: { ...s, talk: null, since: e.now }, effect: { ...to, what: 'cancel', say: `Keep holding until it says Say ${at.name === 'maps' ? 'a place' : 'it'}` } };
+    if (s.talk.phase === 'starting') return { state: { ...s, talk: null, since: e.now }, effect: { ...to, what: 'cancel', say: `Keep holding until it says Say ${{ maps: 'a place', label: 'a name' }[at.name] ?? 'it'}` } };
     return s.talk.phase === 'listening' ? { state: { ...s, since: e.now, talk: { ...s.talk, phase: 'checking', send: true } }, effect: { ...to, what: 'finish' } } : same;
   }
   if (at.name === 'map' && e.type === 'swipe') {
@@ -161,16 +159,12 @@ export function mapsAct(s, a, e, { at, moved }) {
   if (a.do === 'where') { const device = ears(s, at); return !device ? moved({ note: TYPE }) : { ...moved({ stack: [...s.stack.slice(0, -1), { ...at, device }], talk: { phase: 'starting', text: '' } }), effect: { do: 'talk', what: 'start', device, agent: at.name } }; }
   if (a.do === 'by') { const by = next(WAYS, s.by); return { ...moved({ by }), effect: { do: 'save', by } }; }
   if (a.do === 'priv') { const priv = !s.priv; return { ...moved({ priv, bare: false }), effect: { do: 'save', priv } }; }
-  if (a.do === 'homehere') return { ...moved({ note: 'Finding where you are...' }), effect: { do: 'homehere' } };
+  const kept = savedDo(s, a, { at, moved }); if (kept) return kept;
   if (a.do === 'avoid') { const avoid = next(AVOID, s.avoid); return { ...moved({ avoid }), effect: { do: 'save', avoid } }; }
   if (a.do === 'unroute') return { ...moved({ nav: null, stack: [{ name: 'home', key: 'Maps' }] }), effect: { do: 'arrived', stop: true } };
   if (a.do === 'turns') return moved({ stack: [...s.stack.slice(0, -2), { ...s.stack.at(-2), steps: true }] });
   if (a.do === 'elsewhere') return moved({ stack: [{ name: 'home', key: 'Maps' }, { name: 'maps', device: a.device }] });
   if (a.do === 'nearby') return { ...moved({ data: { ...s.data, [`places:${a.device}`]: undefined }, stack: [...s.stack, { name: 'places', device: a.device, text: a.kind }] }), effect: { do: 'places', device: a.device, kind: a.kind } };
-  if (a.do === 'tag') {
-    const places = tagged(s, a.tag, s.nav.to);
-    return { ...moved({ places, note: `Saved as ${a.tag}` }), effect: { do: 'save', places } };
-  }
   if (a.do === 'other') {
     const nav = s.nav, [first, ...rest] = nav.others, { sofar: _, total: __, ...now } = nav.route, route = prepare(first);
     return { ...moved({ ...(at.name === 'mapdo' && { stack: s.stack.slice(0, -1) }), nav: { ...nav, route, others: [...rest, now], at: s.here ? follow(route, s.here) : null } }), effect: { do: 'extras', device: nav.device } };
@@ -180,10 +174,8 @@ export function mapsAct(s, a, e, { at, moved }) {
     return { ...moved({ navs: n, mapNow: e.now, nav: onLeg({ n, device: a.device, to: a.to, by: 'transit', trip }, 0, s.here), stack: [...root(), { name: 'map', device: a.device }] }), effect: { do: 'watch' } };
   }
   if (a.do !== 'route' && a.do !== 'pretend') return null;
-  const n = (s.navs ?? 0) + 1, demo = a.do === 'pretend' && PRETEND[s.by === 'drive' ? 'drive' : 'walk'], by = demo ? (s.by === 'drive' ? 'drive' : 'walk') : a.by, to = demo ? demo.to : a.to, known = s.places.some((p) => p.tag && p.lat === to.lat && p.lon === to.lon);
-  // Home and Work stay on top; below them the last six places you went to.
-  const places = demo || known ? s.places : [...s.places.filter((p) => p.tag), { name: to.name, area: to.area ?? '', lat: to.lat, lon: to.lon }, ...s.places.filter((p) => !p.tag && (p.lat !== to.lat || p.lon !== to.lon)).slice(0, 5)];
-  if (by === 'transit') return { ...moved({ places, data: { ...s.data, [`trips:${a.device}`]: undefined }, stack: [...root(), { name: 'trips', device: a.device, to }] }), effect: { do: 'trips', device: a.device, to, places } };
+  const n = (s.navs ?? 0) + 1, demo = a.do === 'pretend' && PRETEND[s.by === 'drive' ? 'drive' : 'walk'], by = demo ? (s.by === 'drive' ? 'drive' : 'walk') : a.by, to = demo ? demo.to : a.to;
+  if (by === 'transit') return { ...moved({ data: { ...s.data, [`trips:${a.device}`]: undefined }, stack: [...root(), { name: 'trips', device: a.device, to }] }), effect: { do: 'trips', device: a.device, to } };
   // The way there replaces the search, so a new place starts from the Maps page again.
-  return { ...moved({ navs: n, places, stack: [...root(), { name: 'map', device: a.device }], nav: { n, device: a.device, to, by, demo: !!demo, zoom: firstZoom[by], route: null, at: null, asking: true, asked: e.now, why: '' } }), effect: { do: 'way', device: a.device, to, by, n, demo: demo ? demo.from : false, avoid: s.avoid, places } };
+  return { ...moved({ navs: n, stack: [...root(), { name: 'map', device: a.device }], nav: { n, device: a.device, to, by, demo: !!demo, zoom: firstZoom[by], route: null, at: null, asking: true, asked: e.now, why: '' } }), effect: { do: 'way', device: a.device, to, by, n, demo: demo ? demo.from : false, avoid: s.avoid } };
 }

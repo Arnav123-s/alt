@@ -34,7 +34,7 @@ A switch for Maps and Web, off by default.
 
 - Questions go phone -> your computer -> [Tor](https://www.torproject.org/) -> the service, so the service does not see your phone's internet address.
 - A place saved as Home or Work is not sent. The phone picks a street corner a few hundred metres away, asks from there, and works out the last bit itself. (Not possible if there is no street around it; and typing your address into the search does send it.)
-- If no computer can reach Tor, the phone asks directly, and the screen says **not private**. Home and Work stay behind their corner even then.
+- If no computer can reach Tor, the phone asks directly, and the screen says **not private**. Places with a name stay behind their corner even then.
 
 What it does **not** do:
 - It is not Tor Browser, and nobody outside this project has reviewed it.

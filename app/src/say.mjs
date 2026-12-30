@@ -29,8 +29,8 @@ export function createCaller({ name, now = Date.now, waitMs = 6000, moreMs = 500
 }
 
 const tidy = (t) => String(t).toLowerCase().replace(/[\u2019`]/g, "'").replace(/[.,!?;:"](?!\d)/g, ' ').replace(/\s+/g, ' ').trim()
-  .replace(/\bdo not\b|\bdont\b/g, "don't").replace(/\blisting\b/g, 'listening').replace(/\bsub titles?\b/g, 'subtitles')
-  .replace(/^(?:(?:please|can you|could you|would you|will you|okay|ok|um|uh|so|now|just|i want to|i want you to|i'd like to|i would like to|let's|go ahead and)\s+)+/, '')
+  .replace(/\bdo not\b|\bdont\b/g, "don't").replace(/\blisting\b/g, 'listening').replace(/\bsub titles?\b/g, 'subtitles').replace(/\b(the|my) (?:root|rout)\b/g, '$1 route')
+  .replace(/^(?:(?:please|can you|could you|would you|will you|okay|ok|um|uh|so|now|just|i want to|i wanna|i want you to|i need to|i have to|i gotta|i'd like to|i would like to|we need to|let's|go ahead and)\s+)+/, '')
   .replace(/(?:\s+(?:please|now|right now|for me|thanks|thank you|okay))+$/, '');
 const TALK = '(?:(?:the |this |my )?(?:listening|recording|talk|class|lecture|meeting)|taking notes|transcribing|listen)', END = '(?:stop|end|close|finish|quit|exit|turn off|shut off|shut down|cancel)';
 const IT = '(?:it|this|that|the note|the notes|this note|the talk|this talk|the recording|everything)', SAVE = `(?:save|keep)(?: ${IT})?`, GONE = `(?:delete|discard|forget|trash|erase|throw away|drop)`;
@@ -72,10 +72,11 @@ const RULES = [
   [`(?:go |back |go back |open |show |go to )?(?:to )?(?:the )?home(?: screen| page)?`, () => ({ go: 'home' })],
   ['go back|back|leave|never mind|nevermind', () => ({ back: true })],
   ['(?:close|exit|quit|turn off) (?:the |this )?(?:app|g ?2 hub|hub|everything)', () => ({ close: true })],
+  ['(?:save|remember|name|call) (?:this|the|my) (?:place|spot|location|address) (?:as |under )?(?:my |the )?(.{2,30})', (m) => ({ keep: m[1] })],
   ['zoom in|closer', () => ({ zoom: -1 })], ['zoom out|further|farther', () => ({ zoom: 1 })],
   [`(?:pick |take |choose |open |select )?(?:the |number )?(${Object.keys(NTH).join('|')}|[1-6])(?: one)?`, (m) => ({ pick: NTH[m[1]] ?? Number(m[1]) })],
   ...Object.entries(NEAR).map(([kind, x]) => [`(?:(?:find|show|where's|where is|is there|look for|i need|get|take me to|navigate to)(?: me)? )?(?:the |a |an |some |any )?(?:nearest |closest |nearby )?(?:${x})(?: (?:near me|nearby|around here|close by|near here))?`, () => ({ near: kind })]),
-  [`(?:(?:take|bring|get|guide|navigate|(drive|walk|bike|cycle)) (?:me )?(?:to |(?=home|work))|(?:give me |show me |get me |find )?(?:the |me a )?(?:directions|route|way) to |go to |how do i get to )(.+?)(?: (?:by|on|with the) (${Object.keys(BY).join('|')}))?`, (m) => ({ place: m[2].replace(/^my /, ''), ...((m[3] || m[1]) && { by: BY[m[3] || m[1]] }) })],
+  [`(?:(?:take|bring|get|guide|navigate|(drive|walk|bike|cycle)) (?:me )?(?:to |(?=home|work))|(?:give me |show me |get me |find )?(?:the |me a )?(?:directions|route|way) to |go to |go (?=the )|how do i get to )(.+?)(?: (?:by|on|with the) (${Object.keys(BY).join('|')}))?`, (m) => ({ place: m[2].replace(/^my /, ''), ...((m[3] || m[1]) && { by: BY[m[3] || m[1]] }) })],
 ].map(([rule, make]) => [new RegExp(`^(?:${rule})$`), make]);
 
 // The whole order has to fit a rule. "Don't stop listening" fits none.
@@ -93,4 +94,4 @@ export function command(text) {
 export const isQuestion = (text) => /^(?:what|who|whose|why|how|when|where|which|is|are|was|were|do|does|did|should|will|explain|tell me|define|translate|summari[sz]e|give me|remind me what)\b/.test(tidy(text));
 // What an AI may choose from, when you say it in other words. Every line is an order the rules above know.
 export const ORDERS = ['start listening', "start listening, don't save", 'stop listening and save', "stop listening, don't save", 'pause', 'go on', 'hide subtitles', 'show subtitles', 'hide word cards', 'show word cards',
-  'take me to PLACE', 'drive me to PLACE', 'walk me to PLACE', ...Object.keys(NEAR).map((k) => `find ${k.toLowerCase()}`), 'stop the route', 'zoom in', 'zoom out', 'open maps', 'open web', 'search the web for WORDS', 'open ask', 'stronger answer', 'switch to muse', 'switch to deepseek', 'switch to kimi', 'choose the ai', 'delete this chat', 'open T3 code', 'open approvals', 'open settings', 'show my last note', 'go home', 'go back', 'close the app'];
+  'take me to PLACE', 'drive me to PLACE', 'walk me to PLACE', ...Object.keys(NEAR).map((k) => `find ${k.toLowerCase()}`), 'save this place as NAME', 'stop the route', 'zoom in', 'zoom out', 'open maps', 'open web', 'search the web for WORDS', 'open ask', 'stronger answer', 'switch to muse', 'switch to deepseek', 'switch to kimi', 'choose the ai', 'delete this chat', 'open T3 code', 'open approvals', 'open settings', 'show my last note', 'go home', 'go back', 'close the app'];

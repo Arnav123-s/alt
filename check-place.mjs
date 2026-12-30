@@ -32,10 +32,15 @@ try {
   ws.addEventListener('message', (m) => { const d = JSON.parse(m.data); if (d.method === 'Network.requestWillBeSent' && d.params.request.url.startsWith('https:')) asked.add(new URL(d.params.request.url).origin); });
   await tell('Network.enable'); await until('Home', async () => (await text())?.includes('G2 Hub'));
   // The made-up position.
-  await js(`(() => { const w = window.flutter_inappwebview, real = w.callHandler.bind(w); window.mics = []; w.callHandler = async (name, m) => (/audioControl/.test(m) ? (window.mics.push(/true/.test(m)), true) : /getAppLocation/.test(m) ? { latitude: 52.5163, longitude: 13.3777, accuracy: 5 } : /AppLocationUpdates/.test(m) ? true : real(name, m)); })()`);
+  await js(`(() => { const w = window.flutter_inappwebview, real = w.callHandler.bind(w); window.mics = []; w.callHandler = async (name, m) => (/audioControl/.test(m) ? (window.mics.push(/true/.test(m)), true) : /getAppLocation/.test(m) ? { latitude: window.away ? 52.5200 : 52.5163, longitude: 13.3777, accuracy: 5 } : /AppLocationUpdates/.test(m) ? true : real(name, m)); })()`);
   await wait(1500); for (let i = 0; i < 3; i++) await press('down'); await press('click'); await press('down'); await press('click'); await press('click'); await press('up');
   report('Maps opens without a computer, going by car', await until('Maps', async () => (await text()).startsWith('Maps')), (await text()).replace(/\n+/g, ' '));
   report('The phone page offers a box to type in', await js(`!document.getElementById('ask').hidden && document.getElementById('message').placeholder`)); await shot('1-maps');
+  // Two homes: the first with one tap, the second under a name typed on the phone.
+  for (let i = 0; i < 4; i++) await press('down'); await press('click'); await shot('1-homes-none'); await press('click');
+  report('Home is saved with one tap', await until('Home', async () => /Brandenburg|Home|Driving/.test(await text()) && !/None saved/.test(await text())).catch(() => false), (await text()).replace(/\n+/g, ' '));
+  await js('window.away = true'); await press('down'); await press('click'); await until('The names', async () => /^Which name/.test(await text())); await shot('1-names'); await js(`document.getElementById('message').value = "mom's house"; document.getElementById('ask').requestSubmit()`);
+  await until('The second home', async () => /^Homes/.test(await text())); await shot('1-homes'); await js('window.away = false'); await press('double_click'); report('Two homes, and one row for them', await until('Maps', async () => /^Maps[^]*2 saved[^]*Home[^]*Mom's house/.test(await text())).catch(() => false), (await text()).replace(/\n+/g, ' ')); await shot('1-maps-after');
   await js(`document.getElementById('message').value = 'Berlin Zoo'; document.getElementById('ask').requestSubmit()`);
   const from = Date.now(); report('The place was found', await until('The list', async () => /km|mi|ft/.test(await text())), `${(await text()).replace(/\n+/g, ' ')} (${Date.now() - from} ms)`); await shot('2-found');
   await press('click'); let map; for (let i = 0; i < 30 && !route(map = await shot('3-way')); i++) await wait(500); report('The way is drawn', route(map), (await text()).replace(/\n+/g, ' '));
@@ -45,7 +50,7 @@ try {
   awake = true; await until('The computer', () => heard.filter((u) => u === '/api/state').length > 1, 12_000); await js(`window.mics.length = 0`);
   await press('down'); await press('down'); await press('click'); await press('click'); await press('click'); // Stop the route, Maps, Say where
   report('The microphone is on for "Say where"', await until('The microphone', () => js(`window.mics.at(-1) === true`), 8000).catch(() => false), (await text()).replace(/\n+/g, ' ')); await shot('6-say');
-  await js(`document.getElementById('message').value = 'Reichstag'; document.getElementById('ask').requestSubmit()`);
+  await js(`document.getElementById('message').value = 'the Reichstag in Berlin'; document.getElementById('ask').requestSubmit()`);
   report('Typing instead turns it off and finds the place', await until('The list', async () => /km|mi|ft/.test(await text())).catch(() => false) && await js(`window.mics.at(-1) === false`) && heard.includes('/api/talk/cancel'), `${JSON.stringify(await js('window.mics.join()'))}, ${(await text()).replace(/\n+/g, ' ')}`); await shot('7-typed');
   const odd = [...asked].filter((x) => !HOSTS.includes(x)); report('It asked only addresses on the list', !odd.length && asked.size >= 4, odd.join(', ') || [...asked].map((x) => new URL(x).host).join(', '));
   const { entries } = await (await fetch(`${sim}/console`)).json(), bad = entries.filter((e) => ['error', 'warn'].includes(e.level) && !/vite/i.test(e.message) && !e.message.includes(`:${RELAY}/`)); report('No errors', !bad.length, bad.map((e) => e.message.slice(0, 200)).join(' | '));

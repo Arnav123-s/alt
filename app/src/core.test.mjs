@@ -204,7 +204,7 @@ test('Rest the lens: dark while it listens; a new answer lights it for a while; 
 test('hold asks for help; double tap never stops by itself; Options has only settings and the note', () => {
   const s = inClass({ lines: said('Hello there.') }); assert.equal(update(s, { type: 'hold', now }).effect.what, 'help'); assert.equal(update(s, { type: 'back', now }).effect, null, 'leaving never stops it');
   const o = walk(back(s), 'Options'); assert.match(view(o).about, /Control it by voice/); assert.ok(!view(o).items.some((i) => /Stop|Pause|delete/.test(i.label))); assert.equal(tap(o, 'Word cards: on').effect.on, false);
-  const m = tap(o, 'Mic: glasses'); assert.deepEqual(m.effect, { do: 'save', mic: 'phone' }); assert.ok(view(m.state).items.some((i) => i.label === 'Mic: phone'));
+  assert.ok(!view(o).items.some((i) => /^Mic/.test(i.label)), 'always the microphone of the glasses');
   assert.deepEqual(view(s).menu.map((i) => i.label), ['Ask about this']); assert.equal(update(s, { type: 'menu', label: 'Gone', now }).effect, null);
 });
 test('"Hey Alt" is off until you turn it on, and is remembered', () => {

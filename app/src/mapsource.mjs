@@ -96,6 +96,20 @@ export function bends(line, steps = []) {
 }
 const NEARBY = { Coffee: 'amenity=cafe', Food: 'amenity=restaurant', 'Fast food': 'amenity=fast_food', Groceries: 'shop=supermarket', Pharmacy: 'amenity=pharmacy', Toilets: 'amenity=toilets', 'Gas station': 'amenity=fuel', Charging: 'amenity=charging_station', Parking: 'amenity=parking', 'Cash machine': 'amenity=atm', Hospital: 'amenity=hospital' };
 
+// "Twelve King Street", "one twenty three Main Street": the listener writes numbers as words, the map has 12 and 123.
+const ONES = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' '), TENS = '- - twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
+const digits = (t) => {
+  if (!/\b(?:street|st|avenue|ave|road|rd|drive|dr|lane|way|court|boulevard|place|parkway|highway|circle|terrace)\b/i.test(t)) return t;
+  const w = t.toLowerCase().split(/[\s-]+/); let n = '', i = 0;
+  for (; i < w.length; i++) { const one = ONES.indexOf(w[i]), ten = TENS.indexOf(w[i]); if (ten > 1) { const u = ONES.indexOf(w[i + 1]); if (u > 0 && u < 10) { n += ten * 10 + u; i++; } else n += ten * 10; } else if (w[i] === 'hundred' && n) n += /^\d+$/.test(digitsOf(w[i + 1])) ? '' : '00'; else if (one >= 0) n += w[i - 1] === 'hundred' ? String(one).padStart(2, '0') : one; else break; }
+  return n && i < w.length ? `${n} ${t.split(/[\s-]+/).slice(i).join(' ')}` : t;
+};
+const digitsOf = (x) => { const a = ONES.indexOf(x), b = TENS.indexOf(x); return String(a >= 0 ? a : b > 1 ? b * 10 : ''); };
+
+// Is this the town that was said? Heard words are often a letter off, and "walk in clinic" names no town.
+const pairs = (t) => new Set([...t.slice(0, -1)].map((_, i) => t.slice(i, i + 2)));
+const alike = (name, said) => { const plain = (t) => String(t ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''), n = plain(name), a = pairs(n), b = pairs(plain(said).slice(0, n.length)); return a.size > 0 && [...a].filter((x) => b.has(x)).length / Math.max(a.size, b.size) >= 0.6; };
+
 const unzip = async (b) => new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
 
 // headers: only for a computer. A browser would first have to ask each service whether they are welcome.
@@ -112,15 +126,27 @@ export function createMaps({ fetch: get = fetch, now = Date.now, wait = (ms) => 
   const calm = (job) => { const mine = turn.then(async () => { const left = last + CALM_MS - now(); if (left > 0) await wait(left); last = now(); return job(); }); turn = mine.catch(() => {}); return mine; };
   return {
     async find({ text, lat, lon }) {
-      const words = String(text ?? '').replace(/\s+/g, ' ').trim().replace(/[.?!]+$/, '').replace(/^(please )?(take me to|navigate to|directions to|go to|find|where is)( the nearest| the| a)? /i, '').slice(0, 120), near = place({ lat, lon });
+      let words = String(text ?? '').replace(/\s+/g, ' ').trim().replace(/[.?!]+$/, '').replace(/^(please )?(take me to|navigate to|directions to|go to|find|where is) /i, '').replace(/^(the nearest|the closest|nearest|closest|the|a|an) /i, '').slice(0, 120), near = place({ lat, lon });
+      words = digits(words);
       if (!words) throw new Refuse(400, 'Say where you want to go.');
       const key = `${words.toLowerCase()} ${near.lat.toFixed(2)} ${near.lon.toFixed(2)}`;
       if (found.has(key)) return found.get(key);
-      const q = new URLSearchParams({ q: words, lat: near.lat, lon: near.lon, zoom: 14, location_bias_scale: 0.3, limit: 8 });
-      const r = await calm(() => ask(`https://photon.komoot.io/api/?${q}`, 'The place search'));
-      if (!r.ok) throw new Refuse(502, 'The place search failed. Try again.');
+      const photon = async (o) => { const r = await calm(() => ask(`https://photon.komoot.io/api/?${new URLSearchParams(o)}`, 'The place search')); if (!r.ok) throw new Refuse(502, 'The place search failed. Try again.'); return (await r.json()).features ?? []; };
+      // "X in a town": first the town, then X inside it. Asked in one go, places on other continents come up.
+      const split = /^(.+) (?:in|near|around|at) (.+)$/i.exec(words); let hits = [];
+      // The town of that name near you; if the place is not there, the best known one.
+      if (split) for (const by of [[['lat', near.lat], ['lon', near.lon], ['zoom', 8]], []]) {
+        if (hits.length) break;
+        const [t] = await photon([['q', split[2]], ...by, ['limit', 1], ...['city', 'district', 'locality', 'county', 'state'].map((l) => ['layer', l])]);
+        if (t && alike(t.properties.name, split[2])) {
+          const [x, y] = t.geometry.coordinates, [w, n, e, s] = t.properties.extent ?? [x, y, x, y], room = t.properties.extent ? 0.03 : 0.1, box = [w - room, s - room, e + room, n + room];
+          const inside = near.lon > box[0] && near.lon < box[2] && near.lat > box[1] && near.lat < box[3];
+          hits = await photon({ q: split[1], lat: inside ? near.lat : y, lon: inside ? near.lon : x, zoom: 12, limit: 8, bbox: box.map((v) => v.toFixed(4)).join(',') });
+        }
+      }
+      if (!hits.length) hits = await photon({ q: words, lat: near.lat, lon: near.lon, zoom: 14, location_bias_scale: 0.3, limit: 8 });
       const seen = new Set(), list = [];
-      for (const f of (await r.json()).features ?? []) {
+      for (const f of hits) {
         const p = f.properties, street = [p.housenumber, p.street].filter(Boolean).join(' '), name = p.name || street || p.city, [x, y] = f.geometry.coordinates;
         const area = [p.name && street, p.district ?? p.locality, p.city, p.state].filter((a) => a && a !== name).slice(0, 3).join(', ');
         if (!name || seen.has(`${name}|${area}`)) continue;
