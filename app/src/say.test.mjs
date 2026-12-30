@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { called, command, createCaller, isQuestion, NAMES, ORDERS } from './say.mjs';
 
 const is = (want, ...said) => { for (const x of said) assert.deepEqual(command(x), want, x); };
@@ -32,8 +32,9 @@ test('a pause after the name or before "don\'t save" does not break the order', 
   t += 9000; assert.equal(hear.peek('and then hey jarvis clo'), 'clo'); hear.cancel('and then hey jarvis clo'); assert.equal(hear.peek('and then hey jarvis close'), null); assert.deepEqual(hear('and then hey jarvis close listening'), { before: 'and then hey jarvis close listening', order: null });
   hear('hey jarvis'); assert.equal(hear.peek(''), ''); hear.cancel(''); assert.equal(hear.peek(''), null); assert.equal(hear('stop listening').order, null); assert.equal(hear('hey jarvis pause').order, 'pause');
 });
-test('a whole recorded class gives no order', () => {
-  const said = JSON.parse(readFileSync(new URL('../../docs/history/tests/messy-class/truth.json', import.meta.url), 'utf8')), hear = createCaller({ name: 'Jarvis' });
+const CLASS = new URL('../../docs/history/tests/messy-class/truth.json', import.meta.url);
+test('a whole recorded class gives no order', { skip: !existsSync(CLASS) && 'the recording is not in the public copy' }, () => {
+  const said = JSON.parse(readFileSync(CLASS, 'utf8')), hear = createCaller({ name: 'Jarvis' });
   assert.ok(said.length > 10); for (const { text } of said) assert.equal(hear(text).order, null, text);
 });
 test('every order an AI may choose is one the app knows', () => { for (const x of ORDERS) assert.ok(command(x.replace('PLACE', 'the zoo')), x); });
