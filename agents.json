@@ -1,0 +1,13 @@
+[
+  {"id": "chatgpt", "name": "ChatGPT", "folder": "chatgpt", "chat": true, "called": ["chatgpt", "chat gpt"], "how": "The real ChatGPT app is not connected yet."},
+  {"id": "geminichat", "name": "Gemini", "folder": "gemini-chat", "chat": true, "called": ["gemini"], "how": "The real Gemini app is not connected yet."},
+  {"id": "codex", "name": "Codex", "provider": "codex", "folder": "codex", "called": ["codex"]},
+  {"id": "claude", "name": "Claude Code", "provider": "claude", "folder": "claude", "called": ["claude code", "claude"], "isDefault": true},
+  {"id": "opencode", "name": "OpenCode", "provider": "opencode", "folder": "opencode", "called": ["opencode", "open code"]},
+  {"id": "gemini", "name": "Antigravity", "provider": "antigravity", "folder": "gemini", "called": ["antigravity", "anti gravity"]},
+  {"id": "grok", "name": "Grok Build", "provider": "grok", "folder": "grok", "how": "Needs the Grok program installed and signed in on this computer.", "called": ["grok build"]},
+  {"id": "dot", "name": "Dot", "how": "Not connected yet. For now, use the ChatGPT app.", "called": ["alfred"], "calledCarefully": ["dot"]},
+  {"id": "duet", "name": "Claude Duet", "how": "No official way in found yet. Use the Claude app on the iPhone.", "called": ["claude duet", "duet"]},
+  {"id": "muse", "name": "Muse", "how": "Not linked here. Pick it in Even AI's agent list.", "calledCarefully": ["muse"]},
+  {"id": "grokbot", "name": "Grok Bot", "how": "Not linked here yet. Pick it in Even AI's agent list.", "called": ["vice prez", "vice pres", "vice president", "grok", "grok bot", "grock"]}
+]

@@ -1,0 +1,163 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createLive, readCard, readCards, readNote, sameTitle, smallFix, whoSaid } from './live.mjs';
+import { makeDemo } from './demo.mjs';
+
+const until = async (f, ms = 2000) => { const end = Date.now() + ms; while (!f()) { if (Date.now() > end) assert.fail(`waited too long for ${f}`); await new Promise((r) => setTimeout(r, 5)); } };
+const settle = (ms = 25) => new Promise((r) => setTimeout(r, ms));
+const pcm = Buffer.alloc(3200), NOTE = 'label: Biology\n# Cells\n\n## Summary\nCells make energy.';
+const card = (kind, title, text = 'Because.') => `KIND: ${kind}\nTITLE: ${title}\nTEXT: ${text}\nMORE: none\nSOURCE: none\nPICTURE: none`;
+function rig(t, more = {}) {
+  const x = { ears: [], asked: [], noted: [], log: [], busy: 0, room: more.room ?? 2, answer: more.answer ?? (() => 'none'), note: more.note ?? (() => NOTE) };
+  const answerer = { warm: async () => {}, free: () => x.busy < x.room, rest() { x.rested = true; }, close: async () => {}, async ask(text, o) { if (x.busy >= x.room) return null; x.busy++; x.asked.push(text); try { const said = await x.answer(text, o); o.onText?.(said); return said; } finally { x.busy--; } } };
+  const noter = { warm() {}, rest() {}, close: async () => {}, async ask(text) { x.noted.push(text); return x.note(text); } };
+  const store = Object.fromEntries(['keep', 'publish', 'finish', 'forget'].map((how) => [how, (s) => { if (x.broken) throw new Error('no folder'); x.log.push([how, s.note, s.lines.map((l) => l.text)]); }]));
+  x.live = createLive({ makeEar: (on) => { const e = { on, got: [], send: (b) => e.got.push(b), finish: async () => { e.ended = true; e.last?.(); } }; x.ears.push(e); return e; }, answerer, noter, demo: makeDemo({ stepMs: 10 }), store: { ...store, labels: () => ['Maths'] }, tickMs: 5, keepMs: 5, noteMs: 1e6, retryMs: 5, ...more.live });
+  t.after(() => x.live.close());
+  x.now = () => x.live.view().live; x.say = (text) => x.ears[0].on.onFinal(text);
+  x.begin = async (o) => { x.live.start({ client: 'a', ...o }); await settle(); };
+  return x;
+}
+
+test('a card is read while it is still being written, and never before its form begins', () => {
+  assert.equal(readCard('Let me search for that.'), null);
+  assert.equal(readCard('none'), null);
+  const half = readCard('I will look.\nKIND: answer\nTITLE: Why green?\nTEXT: Chloro');
+  assert.deepEqual([half.kind, half.title, half.text], ['answer', 'Why green?', 'Chloro']);
+  assert.equal(readCard('KIND: answer\nTITLE: Why gre').titled, false);
+  const whole = readCard('**KIND:** cue\n**TITLE:** ATP\n**TEXT:** Energy money of the cell.\nMORE: Line one.\nLine two.\nSOURCE: Biology 3 Oct\nPICTURE: none');
+  assert.deepEqual([whole.kind, whole.title, whole.text, whole.more, whole.source], ['cue', 'ATP', 'Energy money of the cell.', 'Line one.\nLine two.', 'Biology 3 Oct']);
+});
+test('one reply can bring an answer and a word card: the answer first, and neither pushes the other away', async (t) => {
+  const both = `${card('answer', 'Why are leaves green?')}\n\n${card('cue', 'Chlorophyll', 'The green stuff in leaves.')}`; let clock = 1e6;
+  assert.deepEqual(readCards(both).map((c) => [c.kind, c.title, c.text]), [['answer', 'Why are leaves green?', 'Because.'], ['cue', 'Chlorophyll', 'The green stuff in leaves.']]); assert.equal(readCards('none').length, 0);
+  let open; const x = rig(t, { live: { now: () => clock }, answer: async (q, o) => { o.onText(both.slice(0, both.indexOf('MORE'))); await new Promise((r) => { open = r; }); clock += 14_000; return both; } });
+  await x.begin(); x.say('So why are leaves green, with all that chlorophyll?');
+  await until(() => x.now().cards.length === 1); assert.equal(x.now().cards[0].kind, 'answer', 'the answer does not wait for the word');
+  open(); await until(() => x.now().cards.length === 2); assert.deepEqual(x.now().cards.map((c) => [c.kind, c.done]), [['answer', true], ['cue', true]]);
+  const y = rig(t, { answer: () => both }); await y.begin(); y.live.cues({ on: false }); y.say('So why are leaves green, with all that chlorophyll?'); await until(() => y.now().cards[0]?.done); assert.equal(y.now().cards.length, 1, 'word cards off');
+});
+test('it knows your own voice from others, tells both agents, and does not guess when unsure', async (t) => {
+  assert.deepEqual([whoSaid({ you: 2000, them: 100 }), whoSaid({ you: 0, them: 900 }), whoSaid({ you: 900, them: 800 }), whoSaid({ you: 0, them: 0 })], ['me', 'other', '', '']);
+  const x = rig(t); await x.begin(); const hear = (seq, you, them, text) => { x.live.audio({ client: 'a', seq, you, them }, pcm); x.say(text); };
+  hear(0, 0, 1500, 'When will the report be ready?'); hear(1, 1200, 0, 'I will send it on Friday.'); hear(2, 0, 0, 'Good, thank you very much.');
+  assert.deepEqual(x.now().lines.map((l) => l.who), ['other', 'me', '']); await until(() => x.asked.length > 0); assert.match(x.asked[0], /\[other\] When will the report be ready\?/);
+  x.live.stop(); await until(() => x.noted.length > 0); assert.match(x.noted[0], /\[other\] When will[\s\S]*\[me\] I will send it on Friday\.[\s\S]*Good, thank you/); assert.doesNotMatch(x.noted[0], /\] Good, thank/);
+});
+test('a bad reply never replaces a good note', () => {
+  const old = `# Cells\n${'- a point worth keeping\n'.repeat(10)}`;
+  for (const bad of ['', 'I am sorry, I cannot.', '# Cells', '# Cells\n- only one line is left']) assert.equal(readNote(bad, old), null);
+  assert.deepEqual(readNote('```md\nlabel: Biology\n# Cells\n\nEnergy comes from food.\n```', ''), { label: 'Biology', note: '# Cells\n\nEnergy comes from food.' });
+});
+test('repeats are spotted by their words, and a word fix may not rewrite', () => {
+  assert.ok(sameTitle('Why do leaves look green?', 'Why leaves are green')); assert.ok(!sameTitle('Mitochondria', 'Chloroplast'));
+  assert.ok(smallFix('the mighty condria makes a tp', 'The mitochondria makes ATP') === false, 'too different to trust');
+  assert.ok(smallFix('the cell wall is ridged in plants', 'The cell wall is rigid in plants')); assert.ok(!smallFix('who can tell me why', 'The answer is chlorophyll'));
+});
+test('a question gets a card; small words wait; what was shown is told to the agent and not shown twice', async (t) => {
+  const x = rig(t, { answer: (q) => (/green/.test(q.split('Latest words:')[1]) ? card('answer', 'Why are leaves green?') : 'none') });
+  await x.begin();
+  x.say('Okay.'); await settle(); assert.equal(x.asked.length, 0, 'one small word is not worth asking about');
+  x.say('So why are leaves green?');
+  await until(() => x.now().cards.length === 1);
+  assert.match(x.asked[0], /Latest words: Okay\. So why are leaves green\?/);
+  assert.deepEqual([x.now().cards[0].kind, x.now().cards[0].title, x.now().cards[0].done], ['answer', 'Why are leaves green?', true]);
+  x.say('Right, leaves are green, everyone.'); await until(() => x.asked.length === 2); await settle();
+  assert.match(x.asked[1], /Cards already shown: Why are leaves green\?/); assert.equal(x.now().cards.length, 1);
+  x.live.help(); await until(() => x.now().cards.length === 2, 2000);
+});
+test('while both are busy the words wait together, and none are lost', async (t) => {
+  let open; const gate = new Promise((r) => { open = r; });
+  const x = rig(t, { answer: async () => { await gate; return 'none'; } });
+  await x.begin();
+  x.say('First thing that was said.'); x.say('Second thing that was said.'); x.say('Third thing that was said.'); x.say('Fourth thing that was said.');
+  await until(() => x.asked.length === 2); await settle(); assert.equal(x.asked.length, 2);
+  assert.match(x.asked[1], /Being answered right now: First thing/);
+  open(); await until(() => x.asked.length === 3); assert.match(x.asked[2], /Latest words: Third thing that was said\. Fourth thing/);
+});
+test('late cards are dropped, cues can be off, and a failing agent leaves subtitles working', async (t) => {
+  let clock = 1e6, kind = 'cue';
+  const x = rig(t, { live: { now: () => clock }, answer: () => { if (kind === 'fail') throw new Error('down'); clock += kind === 'late' ? 13_000 : 0; return card(kind === 'late' ? 'cue' : kind, `Title ${clock}`); } });
+  await x.begin();
+  kind = 'late'; x.say('Something about cell walls today.'); await until(() => x.asked.length === 1); await settle(); assert.equal(x.now().cards.length, 0);
+  kind = 'cue'; x.live.cues({ on: false }); x.say('Something about cell walls again.'); await until(() => x.asked.length === 2); await settle(); assert.equal(x.now().cards.length, 0);
+  x.live.cues({ on: true }); x.say('Something about membranes this time.'); await until(() => x.now().cards.length === 1);
+  kind = 'fail'; x.say('This one will fail for sure.'); await until(() => /No answers right now/.test(x.now().problem)); assert.match(x.now().lines.at(-1).text, /fail for sure/);
+  kind = 'answer'; x.say('And then it works again.'); await until(() => x.now().problem === '');
+});
+test('a full stop that comes late joins the line it ends', async (t) => {
+  const x = rig(t); await x.begin();
+  x.say('The test is on Monday'); x.say('. Bring a pencil'); assert.deepEqual(x.now().lines.map((l) => l.text), ['The test is on Monday.', 'Bring a pencil']);
+});
+test('stopping saves the last words, then the note; an empty start leaves nothing', async (t) => {
+  const x = rig(t); await x.begin();
+  x.say('Plants make their own food.'); x.ears[0].last = () => x.say('Goodbye everyone and see you.');
+  x.live.stop(); assert.throws(() => x.live.start({ client: 'a' }), /finishing/);
+  await until(() => !x.now().finishing);
+  const [how, note, lines] = x.log.at(-1); assert.deepEqual([how, note, lines.at(-1)], ['finish', '# Cells\n\n## Summary\nCells make energy.', 'Goodbye everyone and see you.']);
+  assert.match(x.noted[0], /Labels already used: Maths/); assert.equal(x.now().label, 'Biology'); assert.ok(x.rested);
+  const y = rig(t); await y.begin(); y.live.stop(); await until(() => !y.now().finishing); assert.ok(!y.log.some(([h]) => h === 'finish'));
+});
+test('a failed note is tried again with the same words, and the words are saved either way', async (t) => {
+  let n = 0; const x = rig(t, { live: { noteMs: 20 }, note: () => (n++ ? NOTE : 'Sorry, something went wrong.') });
+  await x.begin(); x.say('The powerhouse is the mitochondria.');
+  await until(() => x.now().note); assert.ok(x.noted.length >= 2); assert.match(x.noted[1], /powerhouse/); assert.equal(x.now().problem, '');
+  x.broken = true; x.live.stop(); await until(() => !x.now().finishing); assert.match(x.now().problem, /Kept on the computer/);
+});
+test("don't keep: nothing is written, and it can be switched back", async (t) => {
+  const x = rig(t); await x.begin({ keep: false }); x.say('This stays between the two of us.'); await settle(); x.live.stop(); await until(() => !x.now().finishing); assert.deepEqual(x.log, []);
+  const y = rig(t); await y.begin(); y.say('This was kept at first today.'); await until(() => y.log.length); y.live.keep({ on: false }); assert.equal(y.log.at(-1)[0], 'forget');
+  const n = y.log.length; y.say('And this is not kept any more.'); await settle(); assert.equal(y.log.length, n); y.live.keep({ on: true }); assert.equal(y.log.at(-1)[0], 'keep');
+});
+test('the same sound sent twice is heard once; a gap is written down; pause hears nothing', async (t) => {
+  let clock = 1e6; const x = rig(t, { live: { now: () => clock } }); await x.begin();
+  x.live.audio({ client: 'a', seq: 0 }, pcm); x.live.audio({ client: 'a', seq: 0 }, pcm); assert.equal(x.ears[0].got.length, 1);
+  clock += 14_000; x.live.audio({ client: 'a', seq: 1 }, pcm); assert.equal(x.now().lines.at(-1).text, '[gap 14 s]');
+  x.live.pause({ on: true }); clock += 9000; x.live.audio({ client: 'a', seq: 2 }, pcm); assert.equal(x.ears[0].got.length, 2); assert.equal(x.now().lines.length, 1);
+  assert.throws(() => x.live.audio({ client: 'a', seq: 3 }, Buffer.alloc(3)), /Bad sound/); assert.throws(() => x.live.audio({ client: 'b', seq: 3 }, pcm), /Another screen/);
+  x.live.attach({ client: 'b' }); x.live.pause({ on: false }); x.live.audio({ client: 'b', seq: 0 }, pcm); assert.equal(x.ears[0].got.length, 3);
+});
+test('a forgotten session ends itself; not set up says why; the demo works and saves nothing', async (t) => {
+  let clock = 1e6; const x = rig(t, { live: { now: () => clock } }); await x.begin(); x.say('Someone said something here.'); clock += 600_001; await until(() => !x.now().on && !x.now().finishing); assert.equal(x.log.at(-1)[0], 'finish');
+  const y = rig(t, { live: { ready: () => 'No listener.' } }); assert.throws(() => y.live.start({ client: 'a' }), /No listener/);
+  y.live.start({ client: 'a', demo: true }); await until(() => y.now().cards.length === 2); y.live.stop(); await until(() => !y.now().finishing);
+  assert.match(y.now().note, /How plants make food/); assert.deepEqual([y.log, y.asked], [[], []]);
+});
+test('"Hey Jarvis" in a talk is an order: it stays out of the note and the answers', async (t) => {
+  const x = rig(t); await x.begin({ name: 'Jarvis' }); x.say('Cells make energy all day long.'); await until(() => x.asked.length === 1);
+  x.say('stop listening everyone please now'); assert.equal(x.now().order, null, 'no name, no order'); await until(() => x.asked.length === 2);
+  x.ears[0].on.onPartial('Hey Jarvis close'); assert.equal(x.now().hears, 'close'); x.say("Hey Jarvis, close listening, don't save."); assert.deepEqual(x.now().order, { n: 0, text: "close listening, don't save." }); assert.equal(x.now().hears, null); await settle();
+  assert.equal(x.asked.length, 2); assert.ok(!x.now().lines.some((l) => /Jarvis|save/.test(l.text)));
+  x.ears[0].on.onPartial('and hey Jarvis'); x.live.cancel({ client: 'a' }); x.say('and hey Jarvis was his name in the film'); assert.equal(x.now().order.n, 0); assert.match(x.now().lines.at(-1).text, /in the film/, 'tapped away: ordinary words');
+  x.live.stop({ keep: false }); await until(() => !x.now().finishing); assert.ok(x.log.some(([how]) => how === 'forget')); assert.ok(!x.log.slice(x.log.findIndex(([how]) => how === 'forget')).some(([how]) => how !== 'forget'), 'nothing is saved after that');
+});
+test('if the note cannot be removed, "don\'t save" says so and the talk goes on', async (t) => { const x = rig(t); await x.begin({ name: 'Jarvis' }); x.say('Cells make energy all day long.'); x.broken = true; assert.throws(() => x.live.stop({ keep: false }), /Could not change/); assert.ok(x.now().on); assert.ok(x.now().kept, 'and it says it is still kept'); x.broken = false; });
+test('paused: only the name still counts, and nothing said in the pause is kept', async (t) => {
+  const x = rig(t); await x.begin({ name: 'Jarvis' }); x.ears[0].on.onPartial('the last words before'); x.live.pause({ on: true }); assert.equal(x.now().lines.at(-1).text, 'the last words before'); x.say('the last words before the pause');
+  x.live.audio({ client: 'a', seq: 0 }, pcm); assert.equal(x.ears[0].got.length, 1); x.ears[0].on.onPartial('private thing'); assert.equal(x.now().partial, ''); x.say('a private thing'); x.say('Hey Jarvis, go on.'); assert.equal(x.now().order.text, 'go on.');
+  x.ears[0].on.onPartial('still private'); x.live.pause({ on: false }); x.say('still private stuff'); x.say('and we continue here now'); assert.doesNotMatch(JSON.stringify(x.now().lines), /private/); assert.match(x.now().lines.at(-1).text, /continue/);
+});
+test('paused, a talk waits an hour for you; not paused, it ends after ten minutes without sound', async (t) => {
+  for (const paused of [true, false]) {
+    let at = 1000; const pause = () => new Promise((r) => setTimeout(r, 60)), idle = { warm: async () => {}, ask: async () => '', free: () => true };
+    const x = createLive({ makeEar: () => ({ send() {}, async finish() {} }), answerer: idle, noter: idle, demo: () => ({}), now: () => at, tickMs: 5 }); t.after(() => x.close());
+    x.start({ client: 'a' }); if (paused) x.pause({ on: true }); at += 11 * 60_000; await pause(); assert.equal(x.view().live.on, paused); at += 55 * 60_000; await pause(); assert.equal(x.view().live.on, false);
+  }
+});
+test('a strong answer in a talk: only when you ask, beside the quick ones, checked against the limit', async (t) => {
+  let open, taken = 0, back = 0, full = false; const got = [], strong = { busy: () => !!open, rest() {}, close: async () => {}, ask: async (q) => { got.push(q); const said = await new Promise((r) => { open = r; }); open = null; if (said === 'fail') throw new Error('down'); return said; } };
+  const plan = { look: async () => {}, known: () => new Promise((r) => setTimeout(r, 20)), take: () => { if (full) throw new Error('All 30'); taken++; return () => { back++; }; } };
+  const x = rig(t, { live: { strong, plan }, answer: () => card('answer', 'Why do bonds fall?') }); await x.begin(); await assert.rejects(x.live.help({ strong: true }), /Nothing heard/);
+  x.say('So why do bonds fall when rates rise?'); await until(() => x.now().cards[0]?.done); assert.equal(got.length, 0, 'never by itself');
+  const tap = x.live.help({ strong: true }); await assert.rejects(x.live.help({ strong: true }), /still busy/, 'a second tap at once'); await tap; assert.equal(taken, 1); assert.equal(x.now().strong, true); assert.match(got[0], /why do bonds fall/); await assert.rejects(x.live.help({ strong: true }), /still busy/);
+  x.answer = () => card('answer', 'What is a coupon?'); x.say('And what is a coupon on a bond then?'); await until(() => x.now().cards.length === 2);
+  open(card('answer', 'Why do bonds fall?', 'Better.')); await until(() => x.now().cards.length === 3); assert.deepEqual([x.now().cards[2].title, x.now().cards[2].strong, x.now().strong], ['Strong: Why do bonds fall?', true, false]); assert.deepEqual([taken, back], [1, 0]);
+  await x.live.help({ strong: true }); open('fail'); await until(() => back === 1); assert.match(x.now().problem, /No strong answer/); full = true; await assert.rejects(x.live.help({ strong: true }), /All 30/); assert.equal(got.length, 2);
+  const y = rig(t); await y.begin(); y.say('Hello there everyone today'); await assert.rejects(y.live.help({ strong: true }), /not set up/);
+});
+test('an answer that looks something up may take longer than one that does not', async (t) => {
+  for (const [web, shown] of [[true, 1], [false, 0]]) {
+    let clock = 1e6; const x = rig(t, { live: { now: () => clock }, answer: async (q, o) => { if (web) o.onTool(); clock += 35_000; return card('answer', 'Who won?'); } });
+    await x.begin(); x.say('So who won the election last week then?'); await settle(60); assert.equal(x.now().cards.length, shown);
+  }
+});

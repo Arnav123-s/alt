@@ -1,0 +1,85 @@
+// Turns a view into Even's screen boxes (576x288, at most 8 of them).
+// Three rules keep it calm. One bright thing at a time, the rest dim. Screens of one kind share
+// the same boxes, so moving about only changes words and the lens does not flicker. Even's own
+// list redraws the page and never says where you are, so our lists are plain text.
+import { getTextWidth, pxTruncate } from '@evenrealities/pretext';
+import { lineCount, ROOM } from './core.mjs';
+import { MAP, PARTS } from './minimap.mjs';
+const W = 576, H = 288, ROW = 27, TOP = 36, BODY = TOP + ROW, DIM = 2, BRIGHT = 4;
+// Text that fills a row to the last pixel wraps on the lens, so rows made with spaces stop a little short.
+const SPARE = 10;
+const tall = (rows) => rows * ROW + 8;
+const text = (id, name, x, y, w, h, content, more) => ({ containerID: id, containerName: name, xPosition: x, yPosition: y, width: w, height: h, content: content || ' ', paddingLength: 4, isEventCapture: 0, textColor: BRIGHT, ...more });
+// Road signs can be long: cut whole words until it fits, so the lens never shows a scroll bar.
+const fit = (t, width, rows) => { let s = t; while (lineCount(s, { width: width - 8 }) > rows && s.includes(' ')) s = s.slice(0, s.lastIndexOf(' ')); return s === t ? t : `${s.replace(/\s+\S*$/, '')}...`; };
+const dim = { textColor: DIM }, edge = { borderWidth: 1, borderColor: 6, borderRadius: 10 };
+// The lens has no centre or right side for text, so spaces push it there.
+const push = (t, width, part) => ' '.repeat(Math.max(0, Math.floor((width - getTextWidth(t)) * part / getTextWidth(' ')))) + t;
+export const centre = (t, width) => push(t, width, 0.5);
+
+// Your place in a list: every row dim, and yours bright on a second layer in the same spot.
+function rows(v, x, y, w, count) {
+  const from = Math.max(0, Math.min(v.pick - Math.floor(count / 2), v.items.length - count)), wide = w - 8 - 15 - SPARE;
+  const line = (it) => { const mark = it.mark ?? '', t = pxTruncate(it.label, wide - (mark ? getTextWidth(mark) + 10 : 0)); return mark ? t + push(mark, wide - getTextWidth(t), 1) : t; };
+  const all = v.items.slice(from, from + count).map((it, i) => (from + i === v.pick ? ['', `> ${line(it)}`] : [`   ${line(it)}`, '']));
+  return [text(3, 'rows', x, y, w, tall(count), all.map((r) => r[0]).join('\n'), dim), text(4, 'picked', x, y, w, tall(count), all.map((r) => r[1]).join('\n').trimEnd())];
+}
+
+export function draw(v, layout) {
+  // An empty box takes the touches. The glasses bounce that box a little on every swipe, so it must never hold words.
+  // Left and right share the top line: the right side always shows whole, and the left gets what remains.
+  const right = pxTruncate(v.right, 270), left = pxTruncate(v.header, W - 8 - (right ? getTextWidth(right) + SPARE + 15 : 0));
+  const top = [text(1, 'touch', 0, 0, W, TOP, ' ', { isEventCapture: 1 }), text(2, 'header', 0, 0, W, TOP, right ? left + push(right, W - 8 - SPARE - getTextWidth(left), 1) : left, dim)];
+  if (v.map) return map(v, top);
+  const page = (...more) => ({ containerTotalNum: top.length + more.length, textObject: [...top, ...more] });
+  if (v.now) return page(...now(v.now));
+  if (v.drawing) return drawing(v, top);
+  if (v.chat) return page(...chat(v));
+  if (v.buttons) return page(text(5, 'about', 0, TOP, W, tall(1), v.about, dim), text(6, 'body', 0, BODY, W, tall(6), v.body), ...v.items.map((it, i, all) => {
+    const w = Math.floor((W - 8 * (all.length - 1)) / all.length), on = i === v.pick;
+    return text(10 + i, `button${i}`, i * (w + 8), H - 42, w, 40, centre(on ? `> ${it.label}` : it.label, w - 12), { ...edge, textColor: on ? BRIGHT : DIM });
+  }));
+  if (!v.items.length) return page(text(5, 'about', 0, TOP, W, tall(1), v.about, dim), text(6, 'body', 0, BODY, W, tall(7), v.body));
+  if (layout === 'phone') return page(text(5, 'about', 0, TOP, W, tall(1), v.about, dim), text(6, 'body', 0, BODY, W, tall(3), v.body), ...rows(v, 0, H - tall(4), W, 4));
+  const x = 212;
+  return page(...rows(v, 0, TOP, x - 12, 8), text(5, 'about', x, TOP, W - x, tall(1), v.about, dim), text(6, 'body', x, BODY, W - x, tall(7), v.body));
+}
+
+// A drawing that came with an answer: four pictures side by side, below the top line.
+export const DRAWING = { width: 504, height: 252, x: 36, y: TOP };
+function drawing(v, top) {
+  const w = DRAWING.width / 2, h = DRAWING.height / 2;
+  return { containerTotalNum: top.length + 4, textObject: top, imageObject: [0, 1, 2, 3].map((i) => ({ containerID: 30 + i, containerName: `draw${i}`, xPosition: DRAWING.x + (i % 2) * w, yPosition: DRAWING.y + (i >> 1) * h, width: w, height: h })) };
+}
+
+// All in the lower half: words left, street map right. The upper half stays empty, so you see the road (the user, 2026-12-29).
+// The turn is dim while it is far away and lights up when it comes near.
+function map({ map: m }, top) {
+  const w = W - MAP.width - 8, boxes = [...top, text(3, 'when', 0, H - 8 - 5 * ROW, w, tall(1), pxTruncate(m.when, w - 8 - SPARE), dim), text(4, 'step', 0, H - 8 - 4 * ROW, w, tall(2), fit(m.step, w, 2), m.far ? dim : {}), text(5, 'then', 0, H - 8 - 2 * ROW, w, tall(1), pxTruncate(m.then, w - 8 - SPARE), dim), text(6, 'foot', 0, H - tall(1), w, tall(1), pxTruncate(m.foot, w - 8), dim)];
+  return { containerTotalNum: boxes.length + PARTS, textObject: boxes, imageObject: [...Array(PARTS)].map((_, i) => ({ containerID: 20 + i, containerName: `map${i}`, xPosition: W - MAP.width, yPosition: H - MAP.height + i * MAP.height / PARTS, width: MAP.width, height: MAP.height / PARTS })) };
+}
+
+// Listen: the answer on the left, one cue on the right, film subtitles below. The boxes never
+// move while it runs. Hiding the subtitles gives their room to the cards.
+// Subtitle rows all start at one spot. The block is in the middle, not each row: a row centred by itself slides sideways
+// with every new word, just while you read it.
+const START = ' '.repeat(Math.round((W - 8 - ROOM.words.width) / 2 / getTextWidth(' ')));
+function now(n) {
+  const x = 352, count = n.subs ? 5 : 8, said = H - 2 * ROW - 8;
+  return [text(3, 'question', 0, TOP, x - 16, tall(1), n.title, dim), text(4, 'answer', 0, BODY, x - 16, tall(count), n.answer, n.oldAnswer ? dim : {}),
+    text(5, 'word', x, TOP, W - x, tall(1), n.word, dim), text(6, 'cue', x, BODY, W - x, tall(count), n.cue, n.oldCue ? dim : {}),
+    ...(n.subs ? [text(7, 'before', 0, said, W, tall(1), n.subs[0] && START + n.subs[0], dim), text(8, 'newest', 0, said + ROW, W, tall(1), n.subs[1] && START + n.subs[1])] : [])];
+}
+
+// A chat: your words in a bubble on the right, made exactly as wide as they are, and a quiet line
+// at the bottom that says what a tap does. While you speak, your words are the bright thing.
+function chat(v) {
+  const LINE = 40, out = [], { said, bar } = v.chat;
+  // While you speak, the box keeps one size so new words do not redraw the screen.
+  if (said) out.push(text(5, 'said', W - 460, TOP, 460, H - TOP - LINE - 6, said, { ...edge, paddingLength: 8 }));
+  const asked = v.chat.asked && pxTruncate(v.chat.asked, 440);
+  if (asked) { const w = Math.ceil(getTextWidth(asked)) + 18; out.push(text(3, 'asked', W - w, TOP, w, LINE, asked, { ...edge, paddingLength: 5, ...dim })); }
+  const y = asked ? TOP + LINE + 4 : TOP;
+  if (!said) out.push(text(6, 'body', 0, y, W, H - LINE - 4 - y, v.body, { paddingLength: 8, ...(v.quiet && dim) }));
+  return [...out, text(4, 'bar', 0, H - tall(1), W, tall(1), centre(bar, W - 8), said ? {} : dim)];
+}

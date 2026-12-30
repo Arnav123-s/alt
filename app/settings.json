@@ -1,0 +1,8 @@
+{
+  "layout": "laptop",
+  "prompts": [
+    { "label": "Say hello", "text": "Say hello in one short sentence." },
+    { "label": "What's new?", "text": "In under 40 words: what did you last do in this folder, and what is next?" },
+    { "label": "Shorter", "text": "Say your last answer again in under 25 words." }
+  ]
+}

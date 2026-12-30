@@ -1,0 +1,14 @@
+node_modules/
+dist/
+*.ehpk
+config.json
+devices.json
+.env*
+*.log
+shots/
+# My own notes, plans and pictures with other companies' logos stay on my computer.
+/CLAUDE.md
+/START_HERE.md
+/.claude/
+/docs/*
+!/docs/screens.png

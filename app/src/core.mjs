@@ -1,0 +1,627 @@
+// What the glasses app shows and does. No drawing or network code in here.
+import { getTextWidth, measureTextWrap, pxTruncate } from '@evenrealities/pretext';
+
+import { browser, goesTo, source, WEB, webAct, webPage, webUpdate } from './browse.mjs';
+import { AVOID, LIST_MS, WAYS, ears, mapsAct, mapsPage, mapsUpdate } from './maps.mjs';
+import { LOW } from './minimap.mjs';
+import { command, isQuestion, NAMES } from './say.mjs';
+
+// The text area inside each style's box: width in pixels, and how many lines fit.
+export const ROOM = { laptop: { width: 356, rows: 7 }, phone: { width: 568, rows: 3 }, full: { width: 568, rows: 7, spare: 0 }, approve: { width: 568, rows: 6 }, chat: { width: 556, rows: 5, spare: 0 }, said: { width: 440, rows: 5 }, now: { width: 328, rows: 5, spare: 0 }, nowTall: { width: 328, rows: 8, spare: 0 }, cue: { width: 216, rows: 5, spare: 0 }, cueTall: { width: 216, rows: 8, spare: 0 }, words: { width: 420, rows: 2 } };
+export const GRACE_MS = 700, ALLOW_MS = 1500, FRESH_S = 90, LOOK_MS = 20_000, DUE_MS = 5000;
+
+export const start = (settings, now = 0) => ({
+  layout: settings.layout === 'phone' ? 'phone' : 'laptop',
+  devices: settings.devices, prompts: settings.prompts,
+  device: settings.devices.some((d) => d.id === settings.device) ? settings.device : '', using: {}, // '' picks a computer by itself
+  hey: settings.hey === true, dark: null, name: NAMES.includes(settings.name) ? settings.name : NAMES[0], awake: false, hears: null, due: null, wait: null, waits: 0,
+  subs: true, mic: settings.mic === 'phone' ? 'phone' : 'glasses', choice: settings.choice ?? {}, by: WAYS.includes(settings.by) ? settings.by : 'walk', avoid: AVOID.includes(settings.avoid) ? settings.avoid : 'nothing', places: settings.places ?? [], priv: settings.priv === true, bare: false, browse: settings.browse === true, miles: !!settings.miles, nav: null, here: null, hereAt: 0, hereOld: false, clock: '', battery: null, status: {}, data: {}, seen: {}, talk: null, stack: [{ name: 'home' }], note: '', since: now, revision: 0,
+});
+export const screen = (s) => s.stack[s.stack.length - 1];
+const deviceOf = (s, id) => s.devices.find((d) => d.id === id);
+const agentOf = (s, deviceId, id) => s.status[deviceId]?.agents?.find((a) => a.id === id);
+export const approvals = (s) => s.devices.flatMap((d) => (s.status[d.id]?.online ? s.status[d.id].agents : [])
+  .filter((a) => a.approval).map((a) => ({ device: d, agent: a, ...a.approval })));
+
+export const lineCount = (text, room) => measureTextWrap(text || ' ', room.width).lineCount;
+
+// Splits text using Even's own font measurements. The pages joined together are
+// exactly the original text, and one line is kept free for "(1 of 2)" unless the
+// screen shows that somewhere else.
+export function pages(text, room) {
+  const spare = room.spare ?? 1;
+  let rest = String(text);
+  if (lineCount(rest, room) <= room.rows) return [rest];
+  const out = [];
+  while (lineCount(rest, room) > room.rows - spare) {
+    let low = 1, high = Math.min(rest.length, 1000);
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (lineCount(rest.slice(0, mid), room) <= room.rows - spare) low = mid; else high = mid - 1;
+    }
+    const space = Math.max(rest.lastIndexOf(' ', low - 1), rest.lastIndexOf('\n', low - 1)) + 1;
+    // Between two lines if that leaves the page at least half full: a sum cut in two is hard to read.
+    const line = rest[low] === '\n' ? low : rest.lastIndexOf('\n', low - 1) + 1;
+    const cut = line > low * 0.5 ? line : space > low * 0.6 ? space : low;
+    out.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+  }
+  return rest ? [...out, rest] : out;
+}
+function deviceState(s, d) {
+  if (d.kind === 'phone') return 'messages only';
+  if (!d.url) return 'not set up';
+  const st = s.status[d.id];
+  if (!st) return 'checking';
+  return st.online ? 'on' : 'off';
+}
+// The newest words matter most, so keep the end of the text and drop the start.
+export function tail(text, room) {
+  if (lineCount(text, room) <= room.rows) return text;
+  let low = 1, high = text.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (lineCount(text.slice(mid), room) <= room.rows) high = mid; else low = mid + 1;
+  }
+  const space = text.slice(low).search(/\s/);
+  return text.slice(low + (space >= 0 && space < 30 ? space + 1 : 0));
+}
+// The first part of a text that fits, with dots if there is more.
+const fit = (text, room) => { const all = pages(text, room); return all.length > 1 ? `${all[0].trimEnd().slice(0, -2)}...` : all[0]; };
+// Film subtitles: the two newest rows, about 40 letters wide as in films, so your eyes hardly travel. Rows never move once they are there. Each thing said starts
+// its own row, except after the short end of a longer one: a word alone on a row reads badly.
+export function subtitles(l) {
+  const rows = [];
+  for (const text of [...l.lines.map((x) => x.text), l.partial]) {
+    let row = '', count = 0;
+    if (rows.short) { row = rows.pop(); count = 1; }
+    rows.short = false;
+    for (const word of text.split(/\s+/).filter(Boolean)) {
+      const next = row ? `${row} ${word}` : word;
+      if (row && getTextWidth(next) > ROOM.words.width) { rows.push(row); count++; row = word; } else row = next;
+    }
+    if (row) rows.push(row);
+    rows.short = count > 0 && getTextWidth(row) < ROOM.words.width * 0.3;
+  }
+  return [rows.at(-2) ?? '', rows.at(-1) ?? ''];
+}
+// Older cards stay where you are reading, because every card has its own number that never changes.
+// The title has its own dim line. One too long for it is repeated in full.
+const whole = (c) => [getTextWidth(c.title) > ROOM.full.width && c.title, c.text, c.more, c.source && `From: ${c.source}`].filter(Boolean).join('\n');
+const entries = (l) => l.cards.flatMap((c) => pages(whole(c), ROOM.full).map((text, part, all) => ({ spot: `${c.n}.${part}`, kind: c.kind, title: c.title, text, last: part === all.length - 1 })));
+// Following the newest card means its first page, not its last.
+const placeOf = (all, spot) => { const i = all.findIndex((e) => e.spot === spot); return i >= 0 ? i : Math.max(0, all.findLastIndex((e) => e.spot.endsWith('.0'))); };
+const lastAnswer = (l) => l.cards.findLast((c) => c.kind === 'answer');
+const minutes = (l) => `${Math.floor(l.seconds / 60)} min`;
+function livePage(s, at) {
+  const l = s.data[`live:${at.device}`]?.live, post = (what, more) => ({ do: 'live', device: at.device, what, ...more });
+  if (!l) return { title: 'Listen', body: 'Connecting...' };
+  const off = !s.status[at.device]?.online && s.status[at.device] !== undefined;
+  const mode = off ? 'NOT CONNECTED' : l.finishing ? 'Finishing the note' : !l.on ? 'STOPPED' : l.paused ? 'PAUSED' : !l.hearing ? 'NO SOUND' : `Listening${l.kept ? '' : ', not kept'}`;
+  // The dot means it hears. A problem takes the whole line, so it can be read to the end.
+  const title = l.problem && !off ? l.problem : `${l.on && l.hearing && !l.paused && !off ? '\u25cf ' : ''}${mode}${l.demo ? ' DEMO' : ''}${l.strong ? '   strong is thinking' : l.thinking && at.focus ? '   thinking' : ''}`, right = l.problem && !off ? '' : minutes(l);
+  const menu = l.on ? [{ label: 'Ask about this', act: post('help') }] : [];
+  if (at.focus) {
+    if (at.focus === 'words') return { title, right, about: 'What was said', body: tail([...l.lines.map((x) => x.text), l.partial].filter(Boolean).join('\n'), ROOM.full), menu, focus: true };
+    const all = entries(l), i = placeOf(all, at.spot);
+    return { title, right: `${all[i]?.kind === 'cue' ? 'Word' : 'Answer'}${all.length > 1 ? ` ${i + 1}/${all.length}` : ''}`, about: all[i]?.title, body: all[i]?.text ?? 'Nothing yet.', menu, focus: true };
+  }
+  const newest = (kind) => l.cards.findLast((x) => x.kind === kind), old = (x) => !!x && l.on && x.age >= FRESH_S;
+  // All three stay on the lens: an answer or a word card only makes room for a newer one, and is dim once it is old.
+  const a = newest('answer'), c = newest('cue');
+  // Resting: nothing but a dot, or what is wrong. A new answer lights it for a while.
+  if (s.dark && l.on && !(a && a.n > s.dark.n && a.age * 1000 < LOOK_MS)) return { title: off || l.problem ? title : l.hearing || l.paused ? '\u25cf' : mode, menu, dark: true, now: { title: '', answer: '', word: '', cue: '', subs: s.subs ? ['', ''] : null }, body: '' };
+  return { title, right, menu, now: { title: a ? pxTruncate(a.title, ROOM.now.width) : l.cards.length ? '' : l.on ? 'Answers show up here' : 'Nothing came up.', answer: a ? fit(a.text, s.subs ? ROOM.now : ROOM.nowTall) : l.on && !l.cards.length ? 'Tap: stop, delete or pause. Double tap: Home, it keeps listening.' : '',
+    word: c ? pxTruncate(c.title, ROOM.cue.width) : !l.on ? '' : l.cues === false ? 'Word cards are off' : 'Words show up here', oldAnswer: old(a), oldCue: old(c), cue: c ? fit(c.text, s.subs ? ROOM.cue : ROOM.cueTall) : '', subs: s.subs ? subtitles(l) : null }, body: a ? `${a.title}\n${whole(a)}` : '' };
+}
+const notesPages = (l) => pages(l?.note ? plain(l.note) : l?.on ? 'The note starts after about two minutes.' : 'No note yet.', ROOM.full);
+// Marks like ** and long drawn lines only clutter a small screen.
+const plain = (text) => text.replace(/\*\*|`/g, '').replace(/^#+ /gm, '').replace(/[─━═]{4,}/g, '').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
+// A chat that has not begun yet: T3 Code may still have another session open, and none of that belongs here.
+const seenAs = (s, at) => { const a = agentOf(s, at.device, at.agent); return a && at.draft ? { ...a, session: at.session, title: `New: ${at.draft.label}`, mode: 'auto', status: at.asked ? 'busy' : 'idle', asked: at.asked ?? '', reply: '', error: '', waiting: '', tool: '', approval: null } : a; };
+// One look for every AI: its name on top, your words in a bubble on the right,
+// the answer on the left, and a bar at the bottom that says what a tap does.
+function chatPage(s, at) {
+  const a = seenAs(s, at), where = deviceOf(s, at.device), talk = s.talk;
+  if (!s.status[at.device]?.online || !a) return { title: where.name, body: `${where.name} is off. Your message was not sent.`, chat: { asked: '', bar: 'Double tap to go back' } };
+  if (a.sessions && a.session !== at.session) return { title: a.name, body: 'Opening the session...', chat: { asked: '', bar: 'Double tap for sessions' } };
+  const state = a.approval ? (a.sessions ? `Wants to: ${a.approval.tool.toLowerCase()}` : `Wants to use ${a.approval.tool}.`) : a.waiting || a.error || (a.status === 'busy' ? (a.tool ? `Using ${a.tool}...` : 'Working...') : a.status === 'done' && !a.reply ? 'Finished without an answer.' : '');
+  const reply = plain(a.reply);
+  const drawn = !talk && a.status === 'done' && a.drawing;
+  const answer = talk ? '' : reply + (state ? `${reply ? '\n' : ''}${state}` : '');
+  // A drawing is one more page, after the words.
+  const all = [...pages(answer, ROOM.chat), ...(drawn ? [''] : [])], page = Math.min(at.page, all.length - 1), drawing = drawn && page === all.length - 1 ? { device: at.device, agent: at.agent, n: a.drawing } : undefined;
+  const asked = talk ? '' : a.asked;
+  const voice = s.status[at.device].voice;
+  const bar = talk ? { starting: 'Starting microphone...', listening: talk.hold ? 'Listening... lift your finger when done' : a.quick ? 'Listening... tap to send' : 'Listening... tap when you are done', checking: 'One moment...', ready: 'Tap to send. Double tap to cancel' }[talk.phase]
+    : a.approval ? 'Needs your OK. Tap to look' : a.waiting ? 'Waiting for you in T3 Code' : a.status === 'busy' ? `${a.name} is working` : voice ? `Double tap for ${a.sessions ? 'sessions' : 'messages'}` : a.quick ? (a.status === 'done' && a.reply ? `Tap: more${drawn && !drawing ? '. Swipe down: drawing' : all.length > 1 && !drawn ? '. Swipe: next page' : ''}` : a.strong ? 'Tap to talk. It takes its time' : 'Tap to talk. Double tap: Home') : `Tap to talk to ${a.name}, or tap then hold`;
+  return { title: a.sessions ? `${pxTruncate(a.title, 210)}   ${MODES[a.mode] ?? 'mode unknown'}` : a.strong ? `${a.name}   ${usedShort(a.strong)}` : a.name, drawing, right: all.length > 1 ? `${page + 1}/${all.length}` : '', count: all.length,
+    body: all[page].replace(/^\n+/, '') || (talk || asked ? '' : voice ? `Voice is off. ${voice}` : ''), chat: { asked: asked.replace(/\s+/g, ' ').trim(), bar: s.due ? 'Tap: cancel' : bar, said: talk && (tail(talk.text, ROOM.said) || ' ') } };
+}
+// What you picked last time, as far as T3 Code still offers it; otherwise its own first choice.
+function chosen(c, last) {
+  const of = (all, id) => all.find((x) => x.id === id) ?? all[0], project = of(c.projects, last.folder), ai = of(c.ais.filter((x) => x.models.length), last.ai), model = ai && of(ai.models, last.model), levels = model?.effort;
+  return { project, ai, model, effort: levels && (levels.list.find((x) => x.id === last.effort) ?? levels.list.find((x) => x.id === levels.now) ?? levels.list[0]) };
+}
+// How freely a T3 Code session may act, as set in T3 Code.
+const MODES = { 'approval-required': 'asks first', 'auto-accept-edits': 'edits freely', auto: 'auto', 'full-access': 'never asks' };
+const words = { idle: 'ready', busy: 'working', awaiting: 'needs your OK', done: 'answered' }, big = (t) => t[0].toUpperCase() + t.slice(1);
+const stateOf = (a) => (a.waiting ? words.awaiting : words[a.status]);
+const approveScreen = (d, a) => ({ name: 'approve', device: d.id, deviceName: d.name, agent: a.id, agentName: a.name, requestId: a.approval.requestId, tool: a.approval.tool, detail: a.approval.detail, folder: a.approval.folder, canAllow: a.approval.canAllow, always: a.approval.always ?? null, page: 0 });
+const go = (name, more) => ({ do: 'go', to: { name, ...more } });
+// How much of the strong AI and of your plan is used. Unknown is said as unknown.
+const usedShort = (x) => `${x.used}/${x.of} today${x.plan ? `, plan ${Math.max(...Object.values(x.plan))}%` : ''}`;
+const usedLong = (x) => [`Strong answers today: ${x.used} of ${x.of}.`, x.plan ? `Your plan used: ${[['hours', '5 hours'], ['week', 'week'], ['month', 'month']].filter(([k]) => k in x.plan).map(([k, name]) => `${name} ${x.plan[k]}%`).join(', ')}.` : 'Plan used: not known right now.'].join('\n');
+
+// Opening a chat AI starts a new chat, like opening an app. It never throws away
+// an answer you have not seen, or one still coming. Coding agents always keep their thread.
+const lastSaid = (a) => JSON.stringify([a.asked, a.reply, a.error]);
+const startsNew = (s, device, a) => a.chat && a.status !== 'busy' && !a.approval && (a.status === 'idle' || s.seen[`${device}:${a.id}`] === lastSaid(a));
+
+// The coding tools of a computer, for when you want one directly instead of through T3 Code.
+const TOOLS = ['t3', 'claude', 'codex', 'gemini'];
+const openChat = (s, device, a) => ({ do: 'go', to: [...(a.quick ? [] : [{ name: 'chatmenu', device, agent: a.id }]), { name: 'chat', device, agent: a.id, page: 0 }], ...(startsNew(s, device, a) && { load: { do: 'new', device, agent: a.id } }) });
+const openSessions = (device, a) => ({ ...go('sessions', { device, agent: a.id, agentName: a.name, live: true }), load: { do: 'sessions', device, agent: a.id } });
+function openListen(s, d) {
+  const known = s.data[`live:${d.id}`], l = known?.live, look = { do: 'live', device: d.id };
+  const straight = (load) => ({ do: 'go', to: [{ name: 'live', device: d.id }, { name: 'liveview', device: d.id }], load });
+  if (l?.on) return straight(look);
+  return known && !known.setup && !l?.finishing && s.status[d.id]?.online ? straight({ ...look, what: 'start' }) : { ...go('live', { device: d.id }), load: look };
+}
+
+// The current screen as plain data: a title, a list to choose from, and text.
+// Which computer does a job (talk, ask or maps): the one already listening, then the one you chose, then the quickest
+// that can do it. The one in use keeps the job unless another is clearly quicker, so it never hops back and forth.
+const able = (s, d, job) => !!s.status[d.id]?.online && s.status[d.id].can?.[job] !== false;
+const QUICKER_MS = 80;
+export function best(s, job) {
+  const busy = job === 'talk' && s.devices.find((d) => s.status[d.id]?.online && s.data[`live:${d.id}`]?.live?.on), yours = deviceOf(s, s.device);
+  if (busy) return busy;
+  if (yours && (!s.status[yours.id] || able(s, yours, job))) return yours;
+  const real = s.devices.filter((d) => d.url), can = real.filter((d) => able(s, d, job)), on = real.filter((d) => s.status[d.id]?.online);
+  const late = (d) => (s.status[d.id].ms ?? 0) + (d.id === s.using[job] ? 0 : QUICKER_MS);
+  return (can.length ? can : yours && on.includes(yours) ? [yours] : on).toSorted((a, b) => late(a) - late(b))[0] ?? yours ?? real[0] ?? s.devices[0];
+}
+export function view(s) {
+  const d = best(s, 'talk'), at = screen(s), n = approvals(s).length;
+  const page = { about: '', right: '', items: [], ...pageOf(s, d) };
+  // Your place follows the thing itself, not its row, so a list that changes under your finger cannot fool you.
+  const same = at.key === undefined ? -1 : page.items.findIndex((i) => keyOf(i) === at.key);
+  // These two pages become a different list while you are away, so an old row number would point at the wrong thing.
+  const pick = Math.max(0, same >= 0 ? same : ['live', 'maps'].includes(at.name) && at.key ? 0 : Math.min(at.pick ?? 0, page.items.length - 1));
+  // A row can say more about itself on the right side.
+  const tell = page.items[pick]?.tell;
+  const note = spoken(s) || s.note, menu = canHold(s) ? [...page.menu, { label: 'Say a command', act: { do: 'say' } }] : page.menu;
+  return { ...page, ...tell, menu, pick, header: page.map || (page.dark && note) ? note : page.dark ? page.title : [s.clock, note || page.title].filter(Boolean).join('   '),
+    right: [n && at.name !== 'approve' ? `${n} approval${n > 1 ? 's' : ''}` : '', behind(s), page.right, s.battery === null || ((page.map || page.dark) && s.battery > LOW) ? '' : `${s.battery}%`].filter(Boolean).join('   ') };
+}
+const keyOf = (i) => i.key ?? i.label;
+// What it heard after its name, or is about to do. One tap takes it back.
+function spoken(s) {
+  const said = (text) => tail(text.replace(/\s+/g, ' '), { width: 210, rows: 1 });
+  if (s.due) return `${s.due.say}   Tap: cancel`;
+  if (s.wait) return 'One moment...   Tap: cancel';
+  if (s.talk?.order) return s.talk.phase === 'listening' ? said(s.talk.text) || (s.talk.hold ? 'Say it, then lift your finger' : 'Say it, then tap') : s.talk.phase === 'starting' ? 'Starting microphone...' : 'One moment...';
+  return s.hears === null ? '' : `${s.name}: ${said(s.hears) || '...'}   Tap: cancel`;
+}
+// Where a hold is not already used for speaking to something else.
+const canHold = (s) => !['chat', 'liveview', 'maps', 'web', 'approve'].includes(screen(s).name) && !!s.devices.some((d) => s.status[d.id]?.can?.talk);
+function behind(s) {
+  const at = screen(s), d = s.devices.find((x) => s.data[`live:${x.id}`]?.live?.on), l = d && s.data[`live:${d.id}`].live;
+  if (!l || s.talk || /^live/.test(at.name)) return '';
+  return s.status[d.id]?.online === false ? 'Listen cut off' : l.paused ? 'Listen paused' : l.hearing ? '\u25cf Listening' : 'Listen: no sound';
+}
+// The chat you stopped on in the list, if its words still have to be fetched for the right side.
+export function peek(s) {
+  const at = screen(s), v = at.name === 'sessions' && at.live && view(s), id = v && v.items[v.pick]?.act.id;
+  return id && s.data[`history:${at.device}:${at.agent}:${id}`] === undefined ? { do: 'history', device: at.device, agent: at.agent, id } : null;
+}
+const fits = (text, s) => fit(text, { ...ROOM[s.layout], spare: 0 });
+function pageOf(s, d) {
+  const at = screen(s);
+  const n = approvals(s).length;
+  const base = { title: '', items: [], body: '', menu: [] };
+  const agents = s.status[d.id]?.online ? s.status[d.id].agents : [];
+  if (at.name === 'home') {
+    // T3 Code may live on another computer than the one that listens.
+    const ready = (x) => s.status[x.id]?.online && s.status[x.id].agents.find((a) => a.id === 't3')?.ready, desk = [d, ...s.devices].find(ready) ?? d;
+    const t3 = agentOf(s, desk.id, 't3'), asks = best(s, 'ask'), ask = agentOf(s, asks.id, 'ask'), strong = agentOf(s, asks.id, 'strong'), l = s.data[`live:${d.id}`]?.live, on = s.status[d.id]?.online;
+    const doing = (a) => (!a?.ready ? 'Not set up yet.' : a.status === 'idle' ? '' : a.title);
+    const tell = (about, ...lines) => ({ tell: { about: on ? about : `${d.name} is ${deviceState(s, d)}`, body: fits((on ? lines : [on === false && 'Turn it on, and check Tailscale on your phone.']).filter(Boolean).join('\n'), s) } });
+    return { ...base, title: 'G2 Hub', right: s.awake && !s.talk ? `Say "Hey ${s.name}"` : on === false ? `${d.name} off` : d.id !== s.device && s.devices.filter((x) => x.url).length > 1 ? `on ${d.name}` : '', items: [
+      // Whatever is running has its Stop right below it, never on the first row.
+      { label: 'Listen', act: openListen(s, d), ...tell(l?.on ? `${l.paused ? 'Paused' : '\u25cf Listening'}, ${minutes(l)}` : l?.finishing ? 'Finishing the note' : 'Ready', !l?.on && 'Subtitles, answers and a note for a class, a meeting or your own presentation.', !l?.on && l?.label && `\nLast: ${l.label}`, l?.on && 'Tap to go back to it.') },
+      ...(on && l?.on ? [{ label: 'Stop or delete', act: go('livedo', { device: d.id, key: 'stop' }), tell: { about: 'Ends this session', body: 'Save the note, or throw it away.' } }] : []),
+      { label: 'T3 Code', act: t3?.ready ? openSessions(desk.id, t3) : go('code'), ...tell(t3?.ready && t3.status !== 'idle' ? big(stateOf(t3)) : 'Your coding chats', doing(t3) || 'Pick a chat and talk to it, or start a new one.') },
+      { label: 'Ask', act: ask?.ready ? openChat(s, asks.id, ask) : go('info', { title: 'Ask', text: on ? ask?.how || 'Ask is not set up on this computer.' : `${d.name} is ${deviceState(s, d)}.` }), ...tell(ask?.ready && ask.status !== 'idle' ? big(stateOf(ask)) : 'One quick question', ask?.ready && ask.status !== 'idle' ? ask.asked : 'It can look in your notes and on the web.', !ask?.ready && 'Not set up yet.') },
+      { label: 'Ask strong', act: strong?.ready ? openChat(s, asks.id, strong) : go('info', { title: 'Ask strong', text: on ? strong?.how || 'It is not set up on this computer yet.' : `${d.name} is ${deviceState(s, d)}.` }), ...tell(strong?.ready && strong.status !== 'idle' ? big(stateOf(strong)) : 'For hard questions', strong?.ready ? (strong.status !== 'idle' ? strong.asked : 'Slower, better, and it can draw.') : 'Not set up yet.', strong?.strong && `\n${usedLong(strong.strong)}`) },
+      { label: 'Maps', act: s.nav ? { do: 'go', to: [{ name: 'maps', device: s.nav.device }, { name: 'map', device: s.nav.device }] } : go('maps', { device: best(s, 'maps').id }), ...tell(s.nav?.done ? 'You are there' : s.nav && !s.nav.route ? (s.nav.why ? 'No way found' : 'Finding the way') : s.nav ? 'Guiding you' : 'Directions', s.nav ? `${s.nav.to.name}\n\nTap to go back to it.` : 'Say a place and follow the way.') },
+      ...(s.nav ? [{ label: 'Stop the route', act: { do: 'unroute', device: s.nav.device }, tell: { about: 'Ends the directions', body: s.nav.to.name } }] : []),
+      { label: 'Options', act: { ...go('live', { device: d.id }), load: { do: 'live', device: d.id } }, tell: { about: 'Notes and settings', body: `Hey ${s.name} is ${s.hey ? 'on' : 'off'}. The last note, the microphone, and more.` } },
+      { label: 'Close G2 Hub', act: { do: 'close' }, tell: { about: 'Or double tap on this page', body: [l?.on && 'Listen stops.', s.nav && !s.nav.done && 'The directions stop.'].filter(Boolean).join('\n') || 'Nothing is running.' } },
+    ] };
+  }
+  if (['maps', 'nearby', 'places', 'trips', 'map', 'mapdo'].includes(at.name)) return mapsPage(s, at, base);
+  if (WEB.includes(at.name)) return webPage(s, at, base, ears, best);
+  if (at.name === 'code') return { ...base, title: 'T3 Code', about: 'Choose a computer', items: [...s.devices.filter((x) => x.kind !== 'phone').map((x) => ({ label: x.name, act: go('tools', { device: x.id }) })), { label: 'Approvals', act: go('approvals') }, { label: 'Settings', act: go('settings') }],
+    body: [...s.devices.filter((x) => x.kind !== 'phone').map((x) => `${x.name}: ${deviceState(s, x)}`), n ? `${n} waiting for your OK` : ''].filter(Boolean).join('\n') };
+  if (at.name === 'tools') {
+    const where = deviceOf(s, at.device), st = s.status[at.device];
+    const tools = st?.online ? TOOLS.map((id) => st.agents.find((a) => a.id === id)).filter(Boolean) : [];
+    return { ...base, title: `T3 Code   ${where.name}`, about: 'Use one AI directly', items: tools.map((a) => ({ label: a.name, act: !a.ready ? go('info', { title: a.name, text: a.how || `${a.name} is not running on ${where.name}.` }) : a.sessions ? openSessions(at.device, a) : openChat(s, at.device, a) })),
+      body: tools.length ? tools.map((a) => `${a.name}: ${a.ready ? stateOf(a) : 'not running'}`).join('\n') : `${where.name} is ${deviceState(s, where)}.` };
+  }
+  if (at.name === 'live') {
+    const { live: l, setup } = s.data[`live:${at.device}`] ?? {}, where = deviceOf(s, at.device), title = 'Options';
+    const post = (what, more) => ({ do: 'live', device: at.device, what, ...more }), to = { device: at.device };
+    const web = { label: 'Web', key: 'web', act: go('web', { device: best(s, 'maps').id }), tell: { about: `AI browsing is ${s.browse ? 'on' : 'off'}`, body: `Search, or say "Hey ${s.name}, browse for ...". Pages come as words, without pictures.` } };
+    if (!s.status[at.device]?.online) return { ...base, title, items: [web, { label: 'Settings', act: go('settings') }], body: `${where.name} is ${deviceState(s, where)}.` };
+    const mic = { label: `Mic: ${s.mic}`, key: 'mic', act: { do: 'mic' }, tell: { about: 'Tap to change', body: 'The glasses, or the phone lying near who speaks.' } };
+    const hey = { label: `Hey ${s.name}: ${s.hey ? 'on' : 'off'}`, key: 'hey', act: { do: 'hey' }, tell: { about: 'Control it by voice', body: `Say "Hey ${s.name}, open maps". One tap cancels.\nOff saves battery: outside Listen it keeps the microphone on.` } };
+    const note = { label: l?.on ? 'Note so far' : 'Last note', act: go('livenotes', { ...to, page: 0 }) };
+    if (l?.on) return { ...base, title, items: [hey, note, { label: `Subtitles: ${s.subs ? 'on' : 'off'}`, key: 'subs', act: { do: 'subs' } }, { label: `Word cards: ${l.cues ? 'on' : 'off'}`, key: 'cues', act: post('cues', { on: !l.cues }) }, mic, web, { label: 'Settings', act: go('settings') }],
+      right: minutes(l), about: l.demo ? 'Demo, nothing real is heard' : l.paused ? 'Paused' : '\u25cf Still listening', body: [l.demo ? '' : l.kept ? 'It will be saved in Obsidian.' : 'Nothing is being saved.', l.problem].filter(Boolean).join('\n') };
+    const begin = (more) => (setup ? go('info', { title, text: `${setup}\n\nThe demo works without it.` }) : { ...go('liveview', to), load: post('start', more) });
+    return { ...base, title, items: [{ label: 'Start listening', act: begin() }, hey, ...(l ? [note] : []), mic, { label: 'Try the demo', act: { ...go('liveview', to), load: post('start', { demo: true }) } }, web, { label: 'Settings', act: go('settings') }],
+      about: setup ? 'Not ready yet' : l?.finishing ? 'One moment' : 'Ready', body: l?.finishing ? 'Finishing the note...' : l?.problem || setup || 'Subtitles, answers and a note.\n\nTell people you are using it.' };
+  }
+  // One tap in a talk: everything you can do with it, the harmless one first.
+  if (at.name === 'livedo') {
+    const l = s.data[`live:${at.device}`]?.live, post = (what, more) => ({ do: 'live', device: at.device, what, ...more }), saves = l?.kept && !l.demo, strong = agentOf(s, at.device, 'strong')?.strong;
+    if (!l?.on) return { ...base, title: 'Listen', items: [{ label: 'Back', act: { do: 'return' } }], body: 'It has stopped.' };
+    return { ...base, title: 'Listen', right: minutes(l), items: [l.paused ? { label: 'Go on listening', key: 'on', act: post('pause', { on: false }), tell: { about: 'Paused', body: s.hey ? `Or say "Hey ${s.name}, go on".` : 'The microphone is off.' } } : { label: 'Go on', key: 'on', act: { do: 'return' }, tell: { about: '\u25cf Still listening', body: 'Nothing changes.' } },
+      ...(l.demo || strong ? [{ label: 'Strong answer', act: post('help', { strong: true }), tell: { about: 'Asks the strong AI', body: ['About what was just said. It can take a minute; everything else goes on.', strong && usedLong(strong)].filter(Boolean).join('\n') } }] : []),
+      { label: saves ? 'Stop and save' : 'Stop', key: 'stop', act: post('stop'), tell: { about: 'Ends this session', body: saves ? 'The note is finished and saved in Obsidian.' : 'Nothing is saved.' } },
+      ...(saves ? [{ label: 'Stop and delete', act: { do: 'drop', device: at.device }, tell: { about: 'Ends this session', body: 'Its note and words are thrown away. For 5 seconds one tap takes it back.' } }] : []),
+      ...(l.paused ? [] : [{ label: 'Pause', act: post('pause', { on: true }), tell: { about: 'A break', body: s.hey ? 'It only listens for its name.' : 'The microphone goes off, which saves battery.' } },
+        { label: 'Rest the lens', act: { do: 'dark', device: at.device }, tell: { about: 'Saves battery', body: 'The lens goes dark, and it keeps listening and writing. A new answer or any touch lights it.' } }])] };
+  }
+  // One tap on an answer: what you can do with it, the harmless one first.
+  if (at.name === 'askdo') {
+    const a = agentOf(s, at.device, at.agent), strong = agentOf(s, at.device, 'strong'), to = { device: at.device, agent: at.agent };
+    if (!s.status[at.device]?.online || !a || a.status !== 'done') return { ...base, title: a?.name ?? 'Ask', items: [{ label: 'Back', act: { do: 'return' } }], body: 'Nothing to do here now.' };
+    return { ...base, title: a.name, items: [
+      { label: 'Ask more', act: { do: 'more' }, tell: { about: 'Go on with this chat', body: 'It remembers what was said here.' } },
+      ...(at.agent === 'browse' && source(a.reply) ? [{ label: 'Open the page', act: { do: 'webopen', url: source(a.reply) }, tell: { about: 'Read it yourself', body: new URL(source(a.reply)).hostname.replace(/^www\./, '') } }] : []),
+      ...(a.drawing ? [{ label: 'See the drawing', act: { do: 'draw' }, tell: { about: 'Made for this answer', body: 'Or swipe down in the answer.' } }] : []),
+      ...(at.agent === 'ask' && strong?.ready ? [{ label: 'Stronger answer', act: { do: 'send', device: at.device, agent: 'strong', from: 'ask', text: a.asked }, tell: { about: 'Asks the strong AI the same', body: `It checks this answer. It can take a minute.\n${usedLong(strong.strong)}` } }] : []),
+      ...(at.agent !== 'browse' && s.browse && browser(s, best) ? [{ label: 'Browse for it', act: { do: 'send', device: browser(s, best).device, agent: 'browse', text: a.asked }, tell: { about: 'Reads pages on the web', body: `The same question again. Only the question goes along, not your notes.${s.hey ? `\nOr say "Hey ${s.name}, look it up".` : ''}` } }] : []),
+      ...(a.canSave ? [a.saved ? { label: 'Saved', key: 'save', act: { do: 'return' }, tell: { about: 'It is in Obsidian', body: 'Both AIs can find it again.' } } : { label: 'Save', key: 'save', act: { do: 'keepchat', ...to }, tell: { about: 'Keeps it in Obsidian', body: 'In the folder Asks. Both AIs can find it again.' } }] : []),
+      { label: 'Delete', act: { do: 'dropchat', ...to }, tell: { about: 'Throws this chat away', body: `${a.saved ? 'What you saved in Obsidian stays.' : 'It is gone everywhere.'}\nFor 5 seconds one tap takes it back.` } },
+    ] };
+  }
+  // A new T3 Code chat on one screen: your last choices are already there. Tap a line to change it.
+  if (at.name === 'newchat') {
+    const c = s.data[`choices:${at.device}`], title = 'New chat', to = { device: at.device, agent: at.agent };
+    if (!c || typeof c === 'string') return { ...base, title, body: c || 'Loading...' };
+    const { project, ai, model, effort } = chosen(c, s.choice);
+    if (!project || !model) return { ...base, title, body: project ? 'No AI is signed in, in T3 Code.' : 'No folders yet. Add one in T3 Code.' };
+    const list = (kind, all, now, hint, name = (x) => x.name) => ({ title: kind, hint, rows: all.map((x) => ({ label: name(x), key: x.id, mark: x.id === now?.id ? 'now' : '', act: { do: 'choose', choice: { [kind.toLowerCase()]: x.id } } })) });
+    const fields = [list('AI', c.ais, ai, 'Each uses your own plan.'), list('Model', ai.models, model, 'Your favourites in T3 Code come first.'),
+      ...(effort ? [list('Effort', model.effort.list, effort, 'More effort is slower and uses more of your plan.')] : []), list('Folder', c.projects, project, 'The AI works in this folder.')];
+    const field = fields.find((f) => f.title === at.field);
+    if (field) return { ...base, title, about: field.title, items: field.rows, body: field.hint };
+    const draft = { project: project.id, ai: ai.id, model: model.id, ...(effort && { effort: effort.id }), label: [model.name, effort?.name].filter(Boolean).join(', ') };
+    // Each choice stands on the same line as its name.
+    return { ...base, title: 'New chat   auto', about: 'Tap, then say what to do', body: [ai, model, effort, project].filter(Boolean).map((x) => pxTruncate(x.name, ROOM[s.layout].width)).join('\n'),
+      items: [{ label: 'Talk', act: { ...go('chat', { ...to, page: 0, draft }), talk: true } }, ...fields.map((f) => ({ label: f.title, act: go('newchat', { ...to, field: f.title, key: f.rows.find((r) => r.mark)?.key }) }))] };
+  }
+  if (at.name === 'liveview') return { ...base, ...livePage(s, at) };
+  if (at.name === 'livenotes') { const all = notesPages(s.data[`live:${at.device}`]?.live), i = Math.min(at.page, all.length - 1); return { ...base, title: 'Listen', right: all.length > 1 ? `${i + 1}/${all.length}` : '', about: s.data[`live:${at.device}`]?.live?.on ? 'Note so far' : 'Last note', body: all[i], count: all.length }; }
+  if (at.name === 'settings') return { ...base, title: 'Settings', items: [...(s.hey ? [{ label: `Name: ${s.name}`, key: 'name', act: { do: 'name' }, tell: { about: 'Tap for another name', body: `${NAMES.join(', ')}.\nThese were heard best in our test.` } }] : []), { label: s.layout === 'laptop' ? 'Use phone style' : 'Use laptop style', act: { do: 'layout' } }, { label: s.device ? `Runs on: ${d.name}` : 'Runs on: automatic', act: go('devices') }, { label: 'Help', act: go('info', { title: 'Help', text: 'Swipe to move, tap to choose.\nDouble tap to leave. Home shows what is still running, and how to stop it.\nIn Listen and on the map, one tap shows Stop and the rest.\nIn Listen: swipe up for the answers, down for the words, hold to ask.' }) }], about: `Screen style: ${s.layout}`, body: `Listen runs on ${d.name}.` };
+  if (at.name === 'chat') return { ...base, ...chatPage(s, at) };
+  if (at.name === 'chatmenu') {
+    const a = agentOf(s, at.device, at.agent);
+    const where = deviceOf(s, at.device);
+    if (!s.status[at.device]?.online || !a) return { ...base, title: where.name, body: `${where.name} is off.` };
+    const to = { device: at.device, agent: at.agent };
+    return { ...base, title: `${a.name}   ${where.name}`, about: big(stateOf(a)), body: `Open the chat, or pick a ready-made message.`,
+      items: [{ label: 'Open chat', act: go('chat', { ...to, page: 0 }) }, { label: 'Sessions', act: { ...go('sessions', { ...to, agentName: a.name }), load: { do: 'sessions', ...to } } },
+        { label: 'Approvals', act: go('approvals') }, ...s.prompts.map((p) => ({ label: p.label, act: { do: 'send', ...to, text: p.text } })),
+        { label: 'New chat', act: { do: 'new', ...to } }] };
+  }
+  if (at.name === 'sessions') {
+    const list = s.data[`sessions:${at.device}:${at.agent}`];
+    const title = `${at.agentName} sessions`;
+    if (!Array.isArray(list)) return { ...base, title: at.live ? 'T3 Code' : title, body: list ?? 'Loading...' };
+    // T3 Code sessions open straight away, on the latest answer.
+    if (at.live) {
+      const open = agentOf(s, at.device, at.agent), said = (x) => (x.id === open?.session && open.reply ? open.reply : s.data[`history:${at.device}:${at.agent}:${x.id}`]);
+      return { ...base, title: 'T3 Code', items: [
+        { label: '+ New chat', act: { ...go('newchat', { device: at.device, agent: at.agent }), load: { do: 'choices', device: at.device } }, tell: { about: 'Start something new', body: 'With the AI, model and effort you used last.' } },
+        // The right side shows that chat straight away. ! needs you, ... is working.
+        ...list.slice(0, 18).map((x) => { const working = x.id === open?.session && open.status === 'busy', words = said(x);
+          return { label: x.title.slice(0, 64), key: x.id, mark: x.waiting ? '!' : working ? '...' : '', act: { do: 'open', device: at.device, agent: at.agent, id: x.id, session: x.id }, tell: { about: x.waiting ? 'Needs you' : working ? 'Working' : x.folder, body: fits(words ? plain(words).replace(/^AI: /, '') : `${x.title}\n...`, s) } }; }),
+        { label: 'Computers', act: go('code'), tell: { about: 'And more', body: 'Other computers, approvals and settings.' } }] };
+    }
+    return { ...base, title, about: 'Newest first', body: list.length ? 'Tap one to read it.\n\nYou can continue the ones you started from the glasses.' : 'No sessions yet.',
+      items: list.map((x) => ({ label: pxTruncate(x.title, s.layout === 'laptop' ? 150 : 500).slice(0, 64),
+        act: { ...go('session', { device: at.device, agent: at.agent, id: x.id, title: x.title, folder: x.folder, mine: x.mine, page: 0 }), load: { do: 'history', device: at.device, agent: at.agent, id: x.id } } })) };
+  }
+  if (at.name === 'session') {
+    const text = s.data[`history:${at.device}:${at.agent}:${at.id}`] ?? 'Loading...';
+    const all = pages(text, ROOM[s.layout]);
+    const page = Math.min(at.page, all.length - 1);
+    return { ...base, title: at.title, about: at.folder, body: all[page] + (all.length > 1 ? `\n(${page + 1} of ${all.length})` : ''),
+      items: [{ label: 'Next page', act: { do: 'page', count: all.length } }, ...(at.mine ? [{ label: 'Continue', act: { do: 'open', device: at.device, agent: at.agent, id: at.id } }] : [])] };
+  }
+  if (at.name === 'approvals') {
+    const list = approvals(s);
+    return { ...base, title: 'Approvals', about: list.length ? 'Tap one to read it' : '', items: list.map((p) => ({ label: p.agent.name, key: p.requestId, act: { do: 'go', to: approveScreen(p.device, p.agent) } })),
+      body: list.length ? list.map((p) => `${p.agent.name} on ${p.device.name}: ${p.tool}`).join('\n') : 'Nothing is waiting for you.' };
+  }
+  if (at.name === 'approve') {
+    const live = approvals(s).find((p) => p.requestId === at.requestId && p.device.id === at.device && p.agent.id === at.agent);
+    const title = 'Needs your OK', about = `${at.agentName} on ${at.deviceName}`;
+    if (!live) return { ...base, title, about, items: [], body: 'This request is closed.\nIt expired or was already answered.' };
+    const all = pages(`${at.tool}: ${at.detail}\nFolder: ${at.folder}`, ROOM.approve);
+    const last = at.page >= all.length - 1;
+    const answer = (choice) => ({ do: 'answer', device: at.device, agent: at.agent, requestId: at.requestId, choice });
+    return { ...base, title, about, buttons: true, right: live.secondsLeft === null ? '' : `${Math.ceil(live.secondsLeft / 5) * 5}s left`, body: `${all[Math.min(at.page, all.length - 1)]}${all.length > 1 ? `\n(${at.page + 1} of ${all.length})` : ''}`,
+      items: [{ label: 'Deny', act: answer('deny') }, ...(!last ? [{ label: 'Read more', act: { do: 'page', count: all.length } }] : at.canAllow ? [{ label: 'Allow once', act: answer('allow') }, ...(at.always ? [{ label: at.always === 'acceptAlways' ? 'Allow always' : 'Allow this session', act: answer('always') }] : [])] : [])] };
+  }
+  if (at.name === 'devices') return { ...base, title: 'Settings', about: 'Which computer does the work?', items: [{ label: 'Automatic', key: 'auto', tell: { body: `The quickest one that can.\nIf it goes off, another takes over.\n${s.devices.filter((x) => x.kind !== 'phone').map((x) => `${x.name}: ${deviceState(s, x)}`).join('\n')}` }, act: { do: 'device', id: '' } }, ...s.devices.filter((x) => x.kind !== 'phone').map((x) => ({ label: x.name, key: x.id, act: { do: 'device', id: x.id } }))], body: s.devices.filter((x) => x.kind !== 'phone').map((x) => `${x.name}: ${deviceState(s, x)}`).join('\n') };
+  return { ...base, title: 'G2 Hub', about: at.title, body: at.text };
+}
+
+// After sending, starting or opening a chat, show that chat from its first page.
+function toChat(s, { device, agent, session = screen(s).session }) {
+  const list = s.stack.findIndex((x) => x.name === 'sessions' && x.live && x.device === device && x.agent === agent);
+  if (agent === 'browse') return [{ name: 'home', key: 'Ask' }, { name: 'chat', device, agent, page: 0 }];
+  if (['ask', 'strong'].includes(agent)) return [{ name: 'home', key: agent === 'ask' ? 'Ask' : 'Ask strong' }, { name: 'chat', device, agent, page: 0 }];
+  if (list >= 0) return [...s.stack.slice(0, list + 1), { name: 'chat', device, agent, session, page: 0 }];
+  const i = s.stack.findIndex((x) => x.name === 'chatmenu' && x.device === device && x.agent === agent);
+  return i < 0 ? s.stack : [...s.stack.slice(0, i + 1), { name: 'chat', device, agent, page: 0 }];
+}
+// The computer has another T3 Code session open than the one on this screen: nothing may be sent.
+const elsewhere = (a, at) => !!a.sessions && a.session !== at.session;
+// Your words go out: into this chat, or as the first message of a new one.
+function sendWords(s, to, text, now) {
+  const at = screen(s), next = { ...s, note: '', talk: null, since: now };
+  if (at.name === 'chat' && at.draft) return at.asked ? { state: s, effect: null } : { state: { ...next, stack: [...s.stack.slice(0, -1), { ...at, asked: text }] }, effect: { do: 'start', device: at.device, agent: at.agent, text, ...at.draft } };
+  return { state: { ...next, stack: toChat(s, to) }, effect: { do: 'send', device: to.device, agent: to.agent, text, ...(at.session && { session: at.session }) } };
+}
+const speak = (s, next, to) => ({ state: { ...next, talk: { phase: 'starting', text: '' } }, effect: { do: 'talk', what: 'start', ...to } });
+// A tap in a chat does what the bar says. It can open an approval, never answer one.
+function tapChat(s, e) {
+  const at = screen(s), to = { device: at.device, agent: at.agent, ...(at.session && { session: at.session }) }, a = seenAs(s, at), st = s.status[at.device];
+  const next = { ...s, note: '', since: e.now };
+  if (s.talk?.phase === 'listening') return { state: { ...next, talk: { ...s.talk, phase: 'checking', send: !!a?.quick } }, effect: { do: 'talk', what: 'finish', ...to } };
+  if (s.talk?.phase === 'ready') return sendWords(s, to, s.talk.text, e.now);
+  if (s.talk || !st?.online || !a || elsewhere(a, at)) return { state: s, effect: null };
+  if (a.approval) return { state: { ...next, revision: s.revision + 1, stack: [...s.stack, approveScreen(deviceOf(s, at.device), a)] }, effect: null };
+  if (a.status === 'busy' || st.voice) return { state: s, effect: null };
+  if (a.quick && a.status === 'done' && a.reply) return { state: { ...next, revision: s.revision + 1, stack: [...s.stack, { name: 'askdo', device: at.device, agent: at.agent }] }, effect: null };
+  return speak(s, next, to);
+}
+
+// Tap, then hold: speak while holding, and lifting your finger ends it. A question AI gets the words
+// at once. A coding agent can change files, so its words are shown first and need one more tap.
+function holdChat(s, e) {
+  const at = screen(s), a = seenAs(s, at), st = s.status[at.device], same = { state: s, effect: null };
+  if (at.name === 'liveview') return s.data[`live:${at.device}`]?.live?.on ? { state: { ...s, note: '', since: e.now }, effect: { do: 'live', device: at.device, what: 'help' } } : same;
+  if (at.name !== 'chat') return same;
+  // The tap that begins the hold may already have started the microphone.
+  if (s.talk) return ['starting', 'listening'].includes(s.talk.phase) ? { state: { ...s, talk: { ...s.talk, hold: true } }, effect: null } : same;
+  if (!st?.online || !a || elsewhere(a, at) || a.approval || a.status === 'busy' || st.voice) return same;
+  return { state: { ...s, note: '', since: e.now, talk: { phase: 'starting', text: '', hold: true } }, effect: { do: 'talk', what: 'start', device: at.device, agent: at.agent } };
+}
+function liftChat(s, e) {
+  const at = screen(s), to = { do: 'talk', device: at.device, agent: at.agent };
+  if (!s.talk?.hold || !['starting', 'listening'].includes(s.talk.phase)) return { state: s, effect: null };
+  if (s.talk.phase === 'starting') return { state: { ...s, talk: null, since: e.now }, effect: { ...to, what: 'cancel', say: 'Keep holding until it says Listening' } };
+  return { state: { ...s, since: e.now, talk: { ...s.talk, phase: 'checking', send: !!agentOf(s, at.device, at.agent)?.chat && !at.draft } }, effect: { ...to, what: 'finish' } };
+}
+
+// Speaking an order without its name: hold, or Even's own menu.
+function sayIt(s, e, hold) {
+  const d = best(s, 'talk'), v = s.status[d.id];
+  if (s.talk || !v?.online || v.voice) return { state: s, effect: null };
+  return { state: { ...s, note: '', hears: null, since: e.now, talk: { phase: 'starting', text: '', hold, order: true, device: d.id } }, effect: { do: 'talk', what: 'start', device: d.id, agent: 'hub' } };
+}
+function sayingIt(s, e) {
+  const to = { do: 'talk', device: s.talk.device, agent: 'hub' }, same = { state: s, effect: null };
+  if (e.type === 'back' || (e.type === 'lift' && s.talk.hold && s.talk.phase === 'starting')) return { state: { ...s, talk: null, note: '', since: e.now }, effect: { ...to, what: 'cancel', ...(e.type === 'lift' && { say: 'Keep holding until it says Say it' }) } };
+  if (s.talk.phase === 'starting' && e.type === 'hold') return { state: { ...s, talk: { ...s.talk, hold: true } }, effect: null };
+  if (s.talk.phase !== 'listening' || !(e.type === 'tap' || (e.type === 'lift' && s.talk.hold))) return same;
+  return { state: { ...s, since: e.now, talk: { ...s.talk, phase: 'checking', send: true } }, effect: { ...to, what: 'finish' } };
+}
+// Does what you said after "Hey Jarvis". It can only do what a tap could do, and it never answers an approval.
+function order(s, e) {
+  const now = { ...s, talk: null, hears: null, wait: null, dark: null, note: '', since: e.now }, on = s.devices.find((d) => s.data[`live:${d.id}`]?.live?.on), l = on && s.data[`live:${on.id}`].live, maps = best(s, 'maps').id, home = [{ name: 'home' }];
+  const say = (note) => ({ state: { ...now, note }, effect: null }), act = (a, stack = s.stack) => (a ? update({ ...now, stack }, { type: 'act', act: a, now: e.now }) : say('That is not here'));
+  const row = (label) => act(pageOf({ ...now, stack: home }, best(s, 'talk')).items.find((i) => i.label === label)?.act, home);
+  const talk = (what, more) => ({ state: now, effect: { do: 'live', device: on.id, what, ...more } });
+  const due = (what, more, words) => ({ state: { ...now, due: { act: { do: 'live', device: on.id, what, ...more }, at: e.now + DUE_MS, say: words } }, effect: null });
+  const stop = (keep) => due('stop', keep === undefined ? {} : { keep }, (keep ?? l.kept) && !l.demo ? 'Stopping and saving' : 'Stopping, not saved');
+  const ask = (text, agent = 'ask') => (on ? talk('help', { text, ...(agent === 'strong' && { strong: true }) }) : agentOf(s, best(s, 'ask').id, agent)?.ready ? sendWords({ ...now, stack: toChat(s, { device: best(s, 'ask').id, agent }) }, { device: best(s, 'ask').id, agent }, text, e.now) : say('Ask is not set up'));
+  // In front of an answer from Ask, "save it" and "delete this chat" are about that chat.
+  const front = screen(s), shown = !on && ['chat', 'askdo'].includes(front.name) && ['ask', 'strong', 'browse'].includes(front.agent) && agentOf(s, front.device, front.agent), chatTo = { device: front.device, agent: front.agent };
+  const known = command(e.text), c = known?.soft && !s.browse ? null : known;
+  if (!c) {
+    if (e.sure && on && !isQuestion(e.text)) return say('That is not something I can do');
+    if (e.sure || isQuestion(e.text) || !s.status[best(s, 'ask').id]?.can?.ask) return ask(e.text);
+    return { state: { ...now, waits: s.waits + 1, wait: { n: s.waits + 1 } }, effect: { do: 'order', device: best(s, 'ask').id, text: e.text, n: s.waits + 1 } };
+  }
+  if (c.stop) return on ? stop() : s.nav ? act({ do: 'unroute', device: s.nav.device }) : say('Nothing is running');
+  if (c.talk === 'start') return on || c.keep !== false ? row('Listen') : act({ do: 'go', to: [{ name: 'live', device: best(s, 'talk').id }, { name: 'liveview', device: best(s, 'talk').id }], load: { do: 'live', device: best(s, 'talk').id, what: 'start', keep: false } }, home);
+  if (c.strong) return on ? talk('help', { strong: true }) : shown?.reply && shown.status === 'done' && front.agent === 'ask' ? act({ do: 'send', device: front.device, agent: 'strong', from: 'ask', text: shown.asked }) : say('Ask something first');
+  if (c.chat === 'delete' || (c.talk === 'save' && !on)) return !shown || shown.status !== 'done' ? say(on ? 'Say: stop, don\'t save' : 'There is no chat here') : c.chat ? act({ do: 'dropchat', ...chatTo }) : shown.canSave ? { state: now, effect: { do: 'chat', what: 'save', ...chatTo } } : say('No Obsidian on this computer');
+  if (c.talk && !on) return say('Listen is not on');
+  if (c.talk === 'stop') return stop(c.keep);
+  // "Stop listening" ... "don't save": the second part changes what is about to happen.
+  if (c.talk === 'nosave') return s.due?.act.what === 'stop' ? stop(false) : due('keep', { on: false }, 'This session will not be saved');
+  if (c.talk === 'save') return s.due?.act.what === 'stop' ? stop(true) : talk('keep', { on: true });
+  if (c.talk === 'pause' || c.talk === 'resume') return talk('pause', { on: c.talk === 'pause' });
+  if (c.talk === 'cues') return talk('cues', { on: c.on });
+  if (c.talk === 'help') return talk('help');
+  if ('subs' in c) return { state: { ...now, subs: c.subs }, effect: null };
+  if ('priv' in c) return s.priv === c.priv ? say(`Private is ${c.priv ? 'on' : 'off'} already`) : { state: { ...now, priv: c.priv, bare: false, note: `Private is ${c.priv ? 'on' : 'off'}`, revision: s.revision + 1 }, effect: { do: 'save', priv: c.priv } };
+  if (c.route) return s.nav ? act({ do: 'unroute', device: s.nav.device }) : say('No route is running');
+  if (c.go === 'home') return { state: { ...now, stack: home, revision: s.revision + 1 }, effect: null };
+  if (c.go === 'notes') return act({ do: 'go', to: [{ name: 'live', device: best(s, 'talk').id }, { name: 'livenotes', device: best(s, 'talk').id, page: 0 }], load: { do: 'live', device: best(s, 'talk').id } }, home);
+  if (c.go === 'approvals' || c.go === 'settings') return act(go(c.go), home);
+  if (c.go === 'web') return act(go('web', { device: maps }), [{ name: 'home', key: 'Options' }]);
+  if (c.go) return row({ maps: 'Maps', ask: 'Ask', strong: 'Ask strong', t3: 'T3 Code' }[c.go]);
+  if (c.back) return update(now, { type: 'back', now: e.now });
+  if (c.close) return act({ do: 'close' }, home);
+  // Turned on, the AI reads and answers. An address is still simply opened, and without a computer the search does it alone.
+  // "Look it up", in front of an answer: the same question, this time with pages.
+  const it = c.find && /^(?:it|this|that)$/i.test(c.find); if (it && !shown?.asked) return say('Say what to look for');
+  if (it) c.find = shown.asked;
+  const ai = c.find && s.browse && !goesTo(c.find) && browser(s, best);
+  if (ai) return ai.agent.status === 'busy' ? say('It is still reading. One moment') : sendWords({ ...now, stack: toChat(s, { device: ai.device, agent: 'browse' }) }, { device: ai.device, agent: 'browse' }, c.find, e.now);
+  if (c.find) { const r = update({ ...now, stack: [{ name: 'home', key: 'Options' }, { name: 'web', device: maps }] }, { type: 'send', agent: 'web', device: maps, text: c.find, now: e.now }); return s.browse && !goesTo(c.find) ? { ...r, state: { ...r.state, note: 'The AI is not there: only searching' } } : r; }
+  if (c.pick) return ['places', 'trips', 'webfound', 'weblinks'].includes(screen(s).name) ? act(view(s).items[c.pick - 1]?.act) : say('Nothing to pick here');
+  if (c.zoom) return s.nav?.route && !s.nav.trip ? update({ ...now, stack: [{ name: 'home', key: 'Maps' }, { name: 'maps', device: s.nav.device }, { name: 'map', device: s.nav.device }] }, { type: 'swipe', by: c.zoom, now: e.now }) : say('No map is open');
+  const at = [{ name: 'home', key: 'Maps' }, { name: 'maps', device: maps }];
+  if (c.near) return act({ do: 'nearby', device: maps, kind: c.near }, at);
+  if (c.ask) return ask(c.ask, c.who);
+  const by = c.by ?? s.by, tag = s.places.find((p) => p.tag?.toLowerCase() === c.place);
+  if (tag) return act({ do: 'route', device: maps, by, to: { name: tag.name, area: tag.area ?? '', lat: tag.lat, lon: tag.lon } }, at);
+  if (c.place === 'home' || c.place === 'work') return say(`No ${big(c.place)} saved yet`);
+  return update({ ...now, by, stack: at }, { type: 'send', agent: 'maps', device: maps, text: c.place, now: e.now });
+}
+
+// Returns the next state plus at most one thing for the outside to do.
+export function update(s, e) {
+  const moved = (next) => ({ state: { ...s, note: '', ...next, since: e.now, revision: s.revision + 1 }, effect: null });
+  const same = { state: s, effect: null };
+  if (e.type === 'status') {
+    const next = { ...s, status: { ...s.status, [e.device]: e.value } };
+    return { state: { ...next, using: { talk: best(next, 'talk').id, ask: best(next, 'ask').id, maps: best(next, 'maps').id } }, effect: null };
+  }
+  // The computer that was listening went away and another took over: every open page follows it.
+  if (e.type === 'moved') return { state: { ...s, revision: s.revision + 1, stack: s.stack.map((x) => (/^live/.test(x.name) && x.device === e.from ? { ...x, device: e.to } : x)), data: { ...s.data, [`live:${e.from}`]: undefined, [`live:${e.to}`]: e.value } }, effect: null };
+  // A fresh list of chats also means their words are fetched fresh.
+  if (e.type === 'data' && e.key.startsWith('live:')) {
+    // A closer look goes back to all three by itself, once you leave it alone for a while.
+    const at = screen(s), over = at.name === 'liveview' && at.focus && e.value?.live?.on && e.key === `live:${at.device}` && e.now - at.looked > LOOK_MS;
+    const idle = at.name === 'livedo' && e.now - Math.max(at.looked ?? 0, s.since) > LIST_MS;
+    return { state: { ...s, data: { ...s.data, [e.key]: e.value }, ...(idle && { stack: s.stack.slice(0, -1), revision: s.revision + 1 }), ...(over && { stack: [...s.stack.slice(0, -1), { ...at, focus: undefined, spot: undefined }] }) }, effect: null };
+  }
+  if (e.type === 'data') { const old = e.key.startsWith('sessions:') && e.key.replace('sessions:', 'history:'); return { state: { ...s, data: { ...(old ? Object.fromEntries(Object.entries(s.data).filter(([k]) => !k.startsWith(`${old}:`))) : s.data), [e.key]: e.value } }, effect: null }; }
+  if (e.type === 'note') return { state: { ...s, note: e.text }, effect: null };
+  if (e.type === 'awake') return { state: { ...s, awake: e.on, ...(!e.on && { hears: null }) }, effect: null };
+  if (e.type === 'hears') return { state: { ...s, hears: e.text }, effect: null };
+  // An order you took back, whose meaning comes in late, is dropped.
+  if (e.type === 'order' && e.n !== undefined && e.n !== s.wait?.n) return same;
+  if (e.type === 'order' || (e.type === 'send' && e.agent === 'hub')) return order(s, e);
+  if (e.type === 'due') {
+    if (!s.due || e.now < s.due.at) return same;
+    const { act } = s.due;
+    if (act.do === 'chat') { const here = screen(s), gone = (x) => ({ ...x, status: 'idle', asked: '', reply: '', error: '', tool: '', drawing: 0, saved: false }), st = s.status[act.device];
+      return { state: { ...s, due: null, note: '', since: e.now, revision: s.revision + 1, ...(st?.agents && { status: { ...s.status, [act.device]: { ...st, agents: st.agents.map((x) => (x.id === act.agent ? gone(x) : x)) } } }), ...(['chat', 'askdo'].includes(here.name) && here.agent === act.agent && { stack: [{ name: 'home', key: act.agent === 'ask' ? 'Ask' : 'Ask strong' }] }) }, effect: act }; }
+    return { state: { ...s, due: null, note: '', since: e.now, ...(act.what === 'stop' && /^(live|home)/.test(screen(s).name) && { stack: [{ name: 'home', key: 'Listen' }], revision: s.revision + 1 }) }, effect: act };
+  }
+  // Woken by accident, or changed your mind: one tap, and nothing happens.
+  if ((e.type === 'tap' || e.type === 'back') && (s.due || s.wait || s.hears !== null)) {
+    const on = s.devices.find((d) => s.data[`live:${d.id}`]?.live?.on);
+    return { state: { ...s, due: null, wait: null, hears: null, note: s.due ? 'Cancelled. It goes on' : 'Cancelled', since: e.now }, effect: s.hears === null ? null : { do: 'unhear', live: on?.id } };
+  }
+  // The first touch on a resting lens only lights it.
+  if (s.dark && screen(s).name === 'liveview' && ['tap', 'back', 'swipe'].includes(e.type)) return { state: { ...s, dark: null, note: '', since: e.now }, effect: null };
+  if (s.talk?.order && ['tap', 'back', 'hold', 'lift', 'swipe'].includes(e.type)) return sayingIt(s, e);
+  if (e.type === 'hold' && canHold(s)) return sayIt(s, e, true);
+  if (e.type === 'menu' && e.label === 'Say a command') return sayIt(s, e, false);
+  const maps = mapsUpdate(s, e, { at: screen(s), moved, item: null });
+  if (maps) return maps;
+  const web = webUpdate(s, e, { at: screen(s), moved, split: (text) => pages(text, ROOM.full) });
+  if (web) return web;
+  if (e.type === 'resume') return moved({ stack: [{ name: 'home' }, { name: 'live', device: e.device }, { name: 'liveview', device: e.device }] });
+  if (e.type === 'swipe' && screen(s).name === 'liveview') {
+    const at = screen(s), l = s.data[`live:${at.device}`]?.live;
+    // Up looks closer at what is at the top, the cards; down at what is at the bottom, the words.
+    const focus = e.by < 0 ? l?.cards.length && 'cards' : l?.lines.length && 'words';
+    if (!at.focus) return focus ? moved({ stack: [...s.stack.slice(0, -1), { ...at, focus, looked: e.now, spot: undefined }] }) : same;
+    if (at.focus === 'words') return e.by < 0 ? moved({ stack: [...s.stack.slice(0, -1), { ...at, focus: undefined }] }) : same;
+    const all = l ? entries(l) : [];
+    if (all.length < 2) return same;
+    // First the rest of this card, then older ones.
+    const i = placeOf(all, at.spot), part = Number(all[i].spot.split('.')[1]), first = (j) => { while (j > 0 && !all[j].spot.endsWith('.0')) j--; return j; };
+    const to = e.by > 0 ? (!all[i].last ? i + 1 : first(i) > 0 ? first(first(i) - 1) : i) : part > 0 ? i - 1 : Math.min(all.length - 1, all.findIndex((x, j) => j >= i && x.last) + 1);
+    return { state: { ...s, note: '', stack: [...s.stack.slice(0, -1), { ...at, looked: e.now, spot: to === placeOf(all) ? undefined : all[to].spot }] }, effect: null };
+  }
+  if (e.type === 'swipe' && ['chat', 'livenotes', 'webpage'].includes(screen(s).name)) {
+    const page = Math.max(0, Math.min(Math.min(screen(s).page, view(s).count - 1) + e.by, view(s).count - 1));
+    return { state: { ...s, note: '', stack: [...s.stack.slice(0, -1), { ...screen(s), page }] }, effect: null };
+  }
+  // In a list a swipe moves your place, and stops at the ends: past Deny there is nothing.
+  if (e.type === 'swipe') {
+    const v = view(s), pick = Math.max(0, Math.min(v.pick + e.by, v.items.length - 1));
+    return pick === v.pick || !v.items.length ? same : { state: { ...s, note: '', stack: [...s.stack.slice(0, -1), { ...screen(s), pick, key: keyOf(v.items[pick]), looked: e.now }] }, effect: null };
+  }
+  if (e.type === 'talk') return { state: { ...s, talk: e.value, since: e.settle ? e.now : s.since }, effect: null };
+  // Leaving in the middle of speaking only throws the words away; you stay in the chat.
+  if (e.type === 'back' && s.talk) return { state: { ...s, talk: null, note: '', since: e.now }, effect: { do: 'talk', what: 'cancel', device: screen(s).device } };
+  if (e.type === 'back' && screen(s).focus) return moved({ stack: [...s.stack.slice(0, -1), { ...screen(s), focus: undefined, spot: undefined }] });
+  // The talk and the map go straight to Home, with your place on them: one tap and you are back. Both go on.
+  const home = (key, next) => moved({ stack: [{ name: 'home', key }], ...next });
+  if (e.type === 'back' && screen(s).name === 'liveview') return home('Listen');
+  if (e.type === 'back' && screen(s).name === 'map') {
+    if (screen(s).steps) return moved({ stack: [...s.stack.slice(0, -1), { ...screen(s), steps: false }] });
+    // No way was found: back to the places, to try another one.
+    if (s.nav?.why && !s.nav.route) return { ...moved({ nav: null, stack: [{ name: 'home', key: 'Maps' }, { name: 'maps', device: screen(s).device }] }), effect: { do: 'arrived' } };
+    return home('Maps', s.nav?.done && { nav: null });
+  }
+  if (e.type === 'back' && screen(s).name === 'chat') {
+    const at = screen(s), a = agentOf(s, at.device, at.agent);
+    return moved({ stack: s.stack.slice(0, -1), ...(a?.status === 'done' && { seen: { ...s.seen, [`${at.device}:${at.agent}`]: lastSaid(a) } }) });
+  }
+  if (e.type === 'back') return s.stack.length > 1 ? moved({ stack: s.stack.slice(0, -1) }) : { state: s, effect: { do: 'exit' } };
+  if (e.type === 'send') return sendWords(s, { device: e.device, agent: e.agent }, e.text, e.now ?? s.since);
+  // A new chat began, or could not: then your words are still there to send again.
+  if (e.type === 'started' || e.type === 'notstarted') {
+    const at = screen(s);
+    if (at.name !== 'chat' || !at.draft) return same;
+    if (e.type === 'notstarted') return { state: { ...s, talk: { phase: 'ready', text: at.asked ?? '' }, since: e.now, stack: [...s.stack.slice(0, -1), { ...at, asked: undefined }] }, effect: null };
+    return { state: { ...s, stack: toChat(s, { device: at.device, agent: at.agent, session: e.session }) }, effect: null };
+  }
+  if (e.type === 'menu') { const item = view(s).menu?.find((i) => i.label === e.label); const mapped = item && mapsAct(s, item.act, e, { at: screen(s), moved }); return !item ? same : mapped ? mapped : item.act.do === 'go' ? moved({ stack: s.stack.concat(item.act.to) }) : { state: { ...s, note: '', since: e.now }, effect: item.act }; }
+  if (e.type === 'hold') return holdChat(s, e);
+  if (e.type === 'lift') return liftChat(s, e);
+  if (e.type !== 'tap' && e.type !== 'act') return same;
+  if (e.type === 'tap' && e.now - s.since < GRACE_MS) return same;
+  // A tap in a talk opens its short list. From a closer look it goes back to everything.
+  if (e.type === 'tap' && screen(s).name === 'liveview') {
+    const at = screen(s);
+    if (at.focus) return moved({ stack: [...s.stack.slice(0, -1), { ...at, focus: undefined, spot: undefined }] });
+    return s.data[`live:${at.device}`]?.live?.on ? moved({ stack: [...s.stack, { name: 'livedo', device: at.device }] }) : same;
+  }
+  if (e.type === 'tap' && screen(s).name === 'chat') return tapChat(s, e);
+  const v = view(s), item = e.act ? e : v.items[e.index ?? v.pick];
+  if (!item || (!e.act && e.label !== undefined && e.label !== item.label)) return same;
+  const a = item.act, mapped = mapsAct(s, a, e, { at: screen(s), moved }) ?? webAct(s, a, { moved });
+  if (mapped) return mapped;
+  const at = screen(s);
+  const top = (change) => [...s.stack.slice(0, -1), { ...at, ...change }];
+  // Clear the old words at once, so a new chat never shows the last one while the computer catches up.
+  const emptied = (to) => ({ status: { ...s.status, [to.device]: { ...s.status[to.device], agents: s.status[to.device].agents.map((x) => (x.id === to.agent ? { ...x, status: 'idle', asked: '', reply: '', error: '', tool: '' } : x)) } } });
+  // "Talk" opens the empty chat and listens at once.
+  if (a.do === 'go' && a.talk && !s.status[at.device]?.voice) return { ...moved({ stack: s.stack.concat(a.to), talk: { phase: 'starting', text: '' } }), effect: { do: 'talk', what: 'start', device: at.device, agent: at.agent } };
+  if (a.do === 'go') return { ...moved({ stack: s.stack.concat(a.to), ...(a.load?.do === 'new' && emptied(a.load)), ...(a.load?.what === 'start' && { subs: true, dark: null }) }), effect: a.load ?? null };
+  if (a.do === 'choose') { const choice = { ...s.choice, ...a.choice }; return { ...moved({ choice, stack: s.stack.slice(0, -1) }), effect: { do: 'save', choice } }; }
+  if (a.do === 'open' || a.do === 'send' || a.do === 'new') return { ...moved({ stack: toChat(s, a) }), effect: a };
+  if (a.do === 'page') return moved({ stack: top({ pick: 0, key: undefined, page: at.name !== 'approve' ? (at.page + 1) % a.count : Math.min(at.page + 1, a.count - 1) }) });
+  if (a.do === 'layout') { const layout = s.layout === 'laptop' ? 'phone' : 'laptop'; return { ...moved({ layout }), effect: { do: 'save', layout } }; }
+  if (a.do === 'device') return { ...moved({ device: a.id, stack: [{ name: 'home' }] }), effect: { do: 'save', device: a.id } };
+  if (a.do === 'answer' && a.choice !== 'deny' && e.now - s.since < ALLOW_MS) return same;
+  if (a.do === 'hey') { const hey = !s.hey; return { ...moved({ hey }), effect: { do: 'save', hey } }; }
+  if (a.do === 'name') { const name = NAMES[(NAMES.indexOf(s.name) + 1) % NAMES.length]; return { ...moved({ name }), effect: { do: 'save', name } }; }
+  if (a.do === 'more') return s.status[at.device]?.voice ? { ...moved({ stack: s.stack.slice(0, -1) }), effect: null } : speak(s, moved({ stack: s.stack.slice(0, -1) }).state, { device: at.device, agent: at.agent });
+  // Far past the end is the last page: the drawing.
+  if (a.do === 'draw') return moved({ stack: [...s.stack.slice(0, -2), { ...s.stack.at(-2), page: 99 }] });
+  if (a.do === 'keepchat') return { ...moved({ stack: s.stack.slice(0, -1) }), effect: { ...a, do: 'chat', what: 'save' } };
+  if (a.do === 'dropchat') return moved({ stack: at.name === 'askdo' ? s.stack.slice(0, -1) : s.stack, due: { act: { do: 'chat', what: 'delete', device: a.device, agent: a.agent }, at: e.now + DUE_MS, say: 'Deleting this chat' } });
+  if (a.do === 'return') return moved({ stack: s.stack.slice(0, -1) });
+  if (a.do === 'subs') return moved({ subs: !s.subs });
+  if (a.do === 'dark') return moved({ dark: { n: lastAnswer(s.data[`live:${a.device}`].live)?.n ?? -1 }, stack: [{ name: 'home' }, { name: 'live', device: a.device }, { name: 'liveview', device: a.device }] });
+  // Throwing a talk away cannot be undone, so it waits a moment, and one tap takes it back.
+  if (a.do === 'drop') return moved({ stack: s.stack.slice(0, -1), due: { act: { do: 'live', device: a.device, what: 'stop', keep: false }, at: e.now + DUE_MS, say: 'Deleting this session' } });
+  if (a.do === 'mic') { const mic = s.mic === 'phone' ? 'glasses' : 'phone'; return { ...moved({ mic }), effect: { do: 'save', mic } }; }
+  if (a.do === 'answer') return { ...moved({ stack: s.stack.slice(0, -1) }), effect: a };
+  if (a.do === 'live') return { state: { ...s, note: '', since: e.now, ...(at.name === 'livedo' && { stack: a.what === 'stop' ? [{ name: 'home', key: 'Listen' }] : s.stack.slice(0, -1), revision: s.revision + 1 }) }, effect: a };
+  // Nothing running: close at once. Otherwise Even asks first.
+  if (a.do === 'close') return { state: { ...s, since: e.now }, effect: { do: 'exit', now: !(s.nav && !s.nav.done) && !s.devices.some((d) => s.data[`live:${d.id}`]?.live?.on) } };
+  return same;
+}

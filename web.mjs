@@ -1,0 +1,2 @@
+// What every answering agent is told about the internet: no limits, and check before you answer (the user, 2026-12-29).
+export const WEB = 'You may search the web as often as you need, and open pages. Do it whenever it makes the answer more correct: anything recent or that changes, and any number, name, date or fact you are not certain of. Check it before you answer, and name the site in SOURCE. Do not announce it.';
