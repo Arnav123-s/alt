@@ -35,3 +35,10 @@ test('with a corner, neither the start nor the goal at Home is in a question', a
   const q = hidden({ maps, get: async () => new Response(null, { status: 500 }), places: () => [HOME] }); await q.route({ from: me, to: far, by: 'walk', heading: 90 }); await q.route({ from: far, to: me, by: 'drive' }); await q.transit({ from: me, to: far }); await q.transit({ from: far, to: me });
   assert.equal(asked.length, 4); for (const a of asked) { assert.ok(!JSON.stringify(a).includes('41.9,')); assert.equal(a.heading, undefined); } });
 assert.ok(FIRST_MS > 11_000, 'a first start of Tor took 11 s');
+
+test('private: the way is chosen as the service does, not by minutes alone, so it is the same one as without Private', async () => {
+  const HOME = { tag: 'Home', name: 'Home', lat: 41.9282, lon: -87.7073, corner: { lat: 41.9292, lon: -87.7073 }, zone: 400 }, far = { lat: 41.9484, lon: -87.6553 }, end = [HOME.corner.lat, HOME.corner.lon];
+  const way = (id, middle, seconds, cost) => ({ id, by: 'drive', tolls: false, metres: 6000, seconds, cost, line: [[far.lat, far.lon], middle, end], steps: [{ turn: 'straight', say: 'Start', street: '', at: 0, seconds }, { turn: 'there', say: 'There', street: '', at: 2, seconds: 0 }] });
+  const ask = (costs) => hidden({ maps: { route: async () => ({ ...way('first', [41.9484, -87.7073], 917, costs[0]), others: [way('second', [41.9292, -87.6553], 842, costs[1])] }) }, get: async () => new Response(null, { status: 500 }), places: () => [HOME] }).route({ from: far, to: HOME, by: 'drive' });
+  assert.equal((await ask([1675, 1693])).id, 'first'); assert.equal((await ask([1675, 1500])).id, 'second'); assert.equal((await ask([])).id, 'second');
+});

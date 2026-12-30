@@ -65,10 +65,11 @@ export function hidden({ maps, get, places = () => [], random = (n) => crypto.ge
     async route({ from, to, by = 'walk', heading, avoid }) {
       const a = zoneOf(from), b = homeOf(to); if (a && apart(spot(to), spot(a.corner)) < a.zone) return inside(a, from, to, by); if (!a && b && zoneOf(from) === b) return inside(b, from, to, by);
       const r = await maps.route({ from: a ? a.corner : { lat: from.lat, lon: from.lon }, to: b ? b.corner : { lat: to.lat, lon: to.lon }, by, avoid, ...(!a && { heading }) }); if (!a && !b) return r;
-      const [ga, gb] = [a && await streets(a, by), b && await streets(b, by)], { others, ...main } = r;
-      const all = [main, ...others].map((x) => { let y = { ...x, steps: x.steps.map((s) => ({ ...s })) }; if (b) y = join(y, gb, spot(to), true); const until = y.cutTo ?? Infinity; if (a) y = join(y, ga, spot(from), false); cuts.set(x.id, { moved: y.moved ?? 0, from: y.from ?? 0, to: until + (y.moved ?? 0) }); if (cuts.size > 40) cuts.delete(cuts.keys().next().value); const { moved, from: f, to: t, cutTo, ...clean } = y; if (!clean.rough) delete clean.rough; return clean; })
-        // With our bit added, another of the service's ways can be the quickest one.
-        .sort((x, y) => x.seconds - y.seconds);
+      const [ga, gb] = [a && await streets(a, by), b && await streets(b, by)], { others, ...main } = r, rate = main.cost > 0 && main.seconds ? main.cost / main.seconds : 1;
+      const all = [main, ...others].map((x) => { let y = { ...x, steps: x.steps.map((s) => ({ ...s })) }; if (b) y = join(y, gb, spot(to), true); const until = y.cutTo ?? Infinity; if (a) y = join(y, ga, spot(from), false); cuts.set(x.id, { moved: y.moved ?? 0, from: y.from ?? 0, to: until + (y.moved ?? 0) }); if (cuts.size > 40) cuts.delete(cuts.keys().next().value); const { moved, from: f, to: t, cutTo, ...clean } = y; if (!clean.rough) delete clean.rough; if (x.cost > 0) clean.cost = x.cost + (clean.seconds - x.seconds) * rate; return clean; })
+        // With our bit added, another of the service's ways can be the best one. Judged as the service does (its cost counts awkward
+        // turns too, not only minutes), or you would get another way than without Private for no reason.
+        .sort((x, y) => (x.cost > 0 && y.cost > 0 ? x.cost - y.cost : x.seconds - y.seconds));
       return { ...all[0], others: all.slice(1) };
     },
     // Asked with the line the service made itself. Its limits and cameras are then moved to where they lie on our line.

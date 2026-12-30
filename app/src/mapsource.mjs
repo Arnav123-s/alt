@@ -139,7 +139,7 @@ export function createMaps({ fetch: get = fetch, now = Date.now, wait = (ms) => 
       const r = await calm(() => ask(`https://valhalla1.openstreetmap.de/route?json=${encodeURIComponent(JSON.stringify(q))}`, 'The route service'));
       const j = await r.json().catch(() => null);
       if (!r.ok || !j?.trip?.legs?.length) throw r.status === 400 ? new Refuse(404, 'No way there was found.') : new Refuse(502, 'The route service failed. Try again.');
-      const one = (trip) => { const leg = trip.legs[0], id = `r${++count}`; if (routes.size > 30) routes.delete(routes.keys().next().value); routes.set(id, leg.shape); return { id, by, tolls: !!leg.summary.has_toll, metres: Math.round(leg.summary.length * 1000), seconds: Math.round(leg.summary.time), line: unpack(leg.shape),
+      const one = (trip) => { const leg = trip.legs[0], id = `r${++count}`; if (routes.size > 30) routes.delete(routes.keys().next().value); routes.set(id, leg.shape); return { id, by, tolls: !!leg.summary.has_toll, metres: Math.round(leg.summary.length * 1000), seconds: Math.round(leg.summary.time), cost: leg.summary.cost, line: unpack(leg.shape),
         steps: leg.maneuvers.map((m) => ({ turn: turnOf(m.type), say: m.instruction.replace(/\.$/, ''), street: m.street_names?.[0] ?? '', at: m.begin_shape_index, seconds: Math.round(m.time) })) }; };
       return { ...one(j.trip), others: (j.alternates ?? []).filter((a) => a.trip?.legs?.length).map((a) => one(a.trip)) };
     },
