@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createLive, readCard, readCards, readNote, sameTitle, smallFix, whoSaid } from './live.mjs';
+import { asks, createLive, readCard, readCards, readNote, sameTitle, smallFix, whoSaid } from './live.mjs';
 import { makeDemo } from './demo.mjs';
 
 const until = async (f, ms = 2000) => { const end = Date.now() + ms; while (!f()) { if (Date.now() > end) assert.fail(`waited too long for ${f}`); await new Promise((r) => setTimeout(r, 5)); } };
@@ -70,7 +70,7 @@ test('while both are busy the words wait together, and none are lost', async (t)
   let open; const gate = new Promise((r) => { open = r; });
   const x = rig(t, { answer: async () => { await gate; return 'none'; } });
   await x.begin();
-  x.say('First thing that was said.'); x.say('Second thing that was said.'); x.say('Third thing that was said.'); x.say('Fourth thing that was said.');
+  x.say('First thing that was said.'); x.say('What was the second thing?'); x.say('Third thing that was said.'); x.say('Fourth thing that was said.');
   await until(() => x.asked.length === 2); await settle(); assert.equal(x.asked.length, 2);
   assert.match(x.asked[1], /Being answered right now: First thing/);
   open(); await until(() => x.asked.length === 3); assert.match(x.asked[2], /Latest words: Third thing that was said\. Fourth thing/);
@@ -160,4 +160,19 @@ test('an answer that looks something up may take longer than one that does not',
     let clock = 1e6; const x = rig(t, { live: { now: () => clock }, answer: async (q, o) => { if (web) o.onTool(); clock += 35_000; return card('answer', 'Who won?'); } });
     await x.begin(); x.say('So who won the election last week then?'); await settle(60); assert.equal(x.now().cards.length, shown);
   }
+});
+
+test('Listen: a word card never swallows the answer to a question about that word, and the same answer still comes once', async (t) => {
+  const says = [card('cue', 'Glycolysis'), card('answer', 'ATP from glycolysis', 'Two.'), card('answer', 'Net ATP from glycolysis', 'Two.'), card('cue', 'Glycolysis')]; let n = 0;
+  const x = rig(t, { answer: () => says[n++] ?? 'none' }); await x.begin();
+  for (const [i, line] of ['The first step is glycolysis, remember that.', 'How many ATP do we gain from glycolysis?', 'Again, how many ATP from glycolysis?', 'So glycolysis is the first step.'].entries()) { x.say(line); await until(() => x.asked.length === i + 1); await settle(); }
+  assert.deepEqual(x.now().cards.map((c) => [c.kind, c.title]), [['cue', 'Glycolysis'], ['answer', 'ATP from glycolysis']]);
+});
+
+test('Listen: a question goes at once while ordinary sentences wait for each other and go as one', async (t) => {
+  for (const q of ['So who can tell me the answer?', 'And how many do we gain', 'Does anyone know that', 'okay, what is it']) assert.ok(asks(q), q); for (const q of ['Please open your books.', 'That is what we saw.', 'It is how cells work.']) assert.ok(!asks(q), q);
+  const open = []; const x = rig(t, { answer: () => new Promise((r) => open.push(() => r('none'))) }); await x.begin();
+  x.say('Good morning to all of you.'); await until(() => x.asked.length === 1); x.say('Please open your books now.'); x.say('We are on page ninety today.'); await settle(); assert.equal(x.asked.length, 1, 'the second place stays free');
+  x.say('So where is the energy made?'); await until(() => x.asked.length === 2); assert.match(x.asked[1], /Latest words: Please open your books now\. We are on page ninety today\. So where is the energy made\?/);
+  x.say('Write this down for the exam.'); await settle(); assert.equal(x.asked.length, 2); open[0](); await until(() => x.asked.length === 3); assert.match(x.asked[2], /Latest words: Write this down/); open.forEach((f) => f());
 });

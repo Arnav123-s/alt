@@ -8,7 +8,7 @@ import { command, isQuestion, NAMES } from './say.mjs';
 
 // The text area inside each style's box: width in pixels, and how many lines fit.
 export const ROOM = { laptop: { width: 356, rows: 7 }, phone: { width: 568, rows: 3 }, full: { width: 568, rows: 7, spare: 0 }, approve: { width: 568, rows: 6 }, chat: { width: 556, rows: 5, spare: 0 }, said: { width: 440, rows: 5 }, now: { width: 328, rows: 5, spare: 0 }, nowTall: { width: 328, rows: 8, spare: 0 }, cue: { width: 216, rows: 5, spare: 0 }, cueTall: { width: 216, rows: 8, spare: 0 }, words: { width: 420, rows: 2 } };
-export const GRACE_MS = 700, ALLOW_MS = 1500, FRESH_S = 90, LOOK_MS = 20_000, DUE_MS = 5000;
+export const GRACE_MS = 700, ALLOW_MS = 1500, FRESH_S = 30, LOOK_MS = 20_000, DUE_MS = 5000;
 
 export const start = (settings, now = 0) => ({
   layout: settings.layout === 'phone' ? 'phone' : 'laptop',

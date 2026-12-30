@@ -15,7 +15,9 @@ else if(m.method==='session/cancel'){const x=off.get(m.params.sessionId);if(x){c
 else if(m.method==='session/prompt'){const s=m.params.sessionId,q=m.params.prompt[0].text,say=(text)=>w({method:'session/update',params:{sessionId:s,update:{sessionUpdate:'agent_message_chunk',content:{text}}}});
 if(q==='die')process.exit(1);
 if(q==='permit'){asked={id:m.id,say};return w({id:900,method:'session/request_permission',params:{sessionId:s,options:[{optionId:'yes',kind:'allow_once'}]}});}
-const slow=q==='slow'||(q==='slow first'&&s==='s1');
+if(q==='web')w({method:'session/update',params:{sessionId:s,update:{sessionUpdate:'tool_call'}}});
+if(q==='tail'){say('all of it');off.set(s,{id:m.id,t:setTimeout(()=>{off.delete(s);w({id:m.id,result:{stopReason:'end_turn'}});},400)});return;}
+const slow=q==='slow'||q==='web'||(q==='slow first'&&s==='s1');
 off.set(s,{id:m.id,t:setTimeout(()=>{say('from ');say(s);off.delete(s);w({id:m.id,result:{stopReason:'end_turn'}});},slow?60000:5)});}
 else if(m.id===900){asked.say(JSON.stringify(m.result.outcome));w({id:asked.id,result:{}});}
 }).on('close',()=>process.exit(0));`;
@@ -58,4 +60,15 @@ test('Hermes: when a question gets stuck for good, the next one still gets an an
   // This one does not even react to being cancelled, as a model that hangs does.
   const code = FAKE.replace("if(m.method==='initialize')", "if(m.method==='session/cancel')return;if(m.method==='initialize')"), { h } = rig(t, { run: () => spawn(process.execPath, ['-e', code], { stdio: ['pipe', 'pipe', 'inherit'] }) });
   await h.ask('hi'); await assert.rejects(h.ask('slow', { ms: 60 }), /too long/); assert.equal(await h.ask('hi', { wait: 3000 }), 'from s2');
+});
+test('Hermes: looking something up does not take the place of a quick answer, and its pages are gone afterwards', async (t) => {
+  const { h } = rig(t, { conversations: 4, quick: 2 }); let web = 0; await h.ask('hi'); await wait(30); const end = new AbortController(), on = { onTool: () => web++, signal: end.signal };
+  const all = [h.ask('web', on), h.ask('web', on)]; all.forEach((x) => x.catch(() => {})); await wait(40); assert.equal(web, 2); assert.equal(h.free(), true, 'both are away, two spares are here');
+  const quick = [h.ask('slow', { ms: 150 }), h.ask('slow', { ms: 150 })]; quick.forEach((x) => x.catch(() => {})); await wait(20); assert.equal(h.free(), false); assert.equal(await h.ask('hi'), null);
+  await Promise.allSettled(quick); end.abort(); await Promise.allSettled(all); await wait(60); const said = []; for (let i = 0; i < 4; i++) said.push(await h.ask('hi')); assert.ok(said.every((x) => Number(x.slice(6)) > 4), said.join());
+  const two = rig(t, { conversations: 4, quick: 2 }).h; await two.ask('hi'); await wait(30); const busy = [two.ask('slow', { ms: 80 }), two.ask('slow', { ms: 80 })]; busy.forEach((x) => x.catch(() => {})); await wait(20); assert.equal(two.free(), false, 'four are open, but only two work at once'); await Promise.allSettled(busy);
+});
+test('Hermes: once its words are all here a conversation makes room, though Hermes itself is not done with it yet', async (t) => {
+  const { h } = rig(t, { conversations: 3, quick: 1, toldMs: 30 }); await h.ask('hi'); await wait(30); let ended = false; const first = h.ask('tail').then((s) => { ended = true; return s; }); await wait(10); assert.equal(h.free(), false);
+  await wait(80); assert.equal(h.free(), true); assert.match(await h.ask('hi'), /^from s[23]$/); assert.equal(ended, false); assert.equal(await first, 'all of it');
 });

@@ -6,12 +6,14 @@ import { mkdirSync } from 'node:fs';
 const plainKill = (p) => { if (p.exitCode === null) { if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(p.pid), '/T', '/F'], { windowsHide: true }); else p.kill(); } };
 
 export function createHermes({
-  profile, cwd, model = '', effort = '', conversations = 1, freshAfter = 20, hedgeMs = 0, warmUp = '', restMs = 10 * 60_000, onPermission,
+  profile, cwd, model = '', effort = '', conversations = 1, quick = 0, toldMs = 200, freshAfter = 20, hedgeMs = 0, warmUp = '', restMs = 10 * 60_000, onPermission,
   run = () => spawn('hermes', ['-p', profile, 'acp'], { cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }),
   // Our conversations are only a tool: remove exactly the ones made in our own folder.
   remove = (id) => new Promise((r) => execFile('hermes', ['-p', profile, 'sessions', 'delete', '--yes', id], { windowsHide: true, timeout: 60_000 }, () => r())),
   tidy = () => new Promise((r) => execFile('hermes', ['-p', profile, 'sessions', 'prune', '--source', 'local', '--cwd', cwd, '--yes'], { windowsHide: true, timeout: 60_000 }, () => r())),
 }) {
+  // quick: how many may answer at the same time; the others are spares. One that looks something up on the web does not count, nor one whose
+  // words are all here: Hermes keeps it about 2.3 s longer (measured 2026-12-30), and closes one at a time, so more at once is slower, not faster.
   let link = null, starting = null, resting = null, closed = false;
   const fail = (text) => new Error(text);
 
@@ -65,13 +67,14 @@ export function createHermes({
   }
   // One question in one conversation. Always frees it afterwards, whatever happened.
   async function turn(l, t, text, { onText, onTool, signal, ms = 60_000 }) {
-    t.busy = true; t.used++;
-    let said = '', timer;
-    l.hear(t.id, (u) => { if (u.sessionUpdate === 'agent_message_chunk') { said += u.content?.text ?? ''; onText?.(said); } else if (u.sessionUpdate === 'tool_call') onTool?.(); });
+    t.busy = true; t.away = t.told = false; t.used++;
+    let said = '', timer, still;
+    l.hear(t.id, (u) => { if (u.sessionUpdate === 'agent_message_chunk') { said += u.content?.text ?? ''; t.told = false; clearTimeout(still); still = setTimeout(() => { t.told = true; }, toldMs); onText?.(said); } else if (u.sessionUpdate === 'tool_call') { t.away = true; clearTimeout(still); t.told = false; onTool?.(); } });
     let over = false, quit;
     const stop = () => { if (!over) l.tell('session/cancel', { sessionId: t.id }); };
     const job = l.call('session/prompt', { sessionId: t.id, prompt: [{ type: 'text', text }] });
-    job.catch(() => {}).then(() => { over = true; t.busy = false; l.hear(t.id, null); renew(l, t); });
+    // The pages it read would slow down every later answer in it.
+    job.catch(() => {}).then(() => { over = true; clearTimeout(still); t.busy = false; if (quick && t.away) t.used = Math.max(t.used, freshAfter); l.hear(t.id, null); renew(l, t); });
     try {
       return await Promise.race([
         job.then(() => said),
@@ -109,7 +112,8 @@ export function createHermes({
     })().finally(() => { starting = null; });
     return starting;
   }
-  const free = () => link?.talks.find((t) => !t.busy && !t.renewing) ?? link?.talks.find((t) => !t.busy);
+  const free = () => (quick && link?.talks.filter((t) => t.busy && !t.away && !t.told).length >= quick ? undefined : idle());
+  const idle = () => link?.talks.find((t) => !t.busy && !t.renewing) ?? link?.talks.find((t) => !t.busy);
   async function shut() {
     const l = link;
     link = null;

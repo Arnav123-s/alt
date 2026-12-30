@@ -4,13 +4,16 @@ import { createCaller } from './app/src/say.mjs';
 import { Refuse } from './refuse.mjs';
 import { WEB } from './web.mjs';
 
+// Someone wants to know something. The listener writes the question mark; the words are for when it does not.
+export const asks = (t) => /\?/.test(t) || /^(?:(?:so|and|but|now|okay|ok|well|then|um|uh)[, ]+)*(?:what|why|how|who|whose|where|when|which|(?:can|does|do|did|is|are|has|could) (?:anyone|anybody|someone|you|we|it|they|there))\b/i.test(t.trim());
 const count = (t) => t.split(/\s+/).filter(Boolean).length;
 const longWords = (t) => new Set(t.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []);
 // Two cards are the same if their titles share most of their longer words.
-export function sameTitle(a, b) {
+// whole: they must share most of the longer one too, for "Glycolysis" says nothing about "How many ATP from glycolysis?".
+export function sameTitle(a, b, whole = false) {
   const x = longWords(a), y = longWords(b);
   if (!x.size || !y.size) return a.trim().toLowerCase() === b.trim().toLowerCase();
-  return [...x].filter((w) => y.has(w)).length / Math.min(x.size, y.size) >= 0.6;
+  return [...x].filter((w) => y.has(w)).length / Math[whole ? 'max' : 'min'](x.size, y.size) >= 0.6;
 }
 // The Answer agent writes "KIND: ... TITLE: ... TEXT: ..." and this reads it while it is still
 // being written. Anything before KIND, such as "I will search", is never shown.
@@ -71,12 +74,14 @@ export function createLive({
   }
 
   // Send what was just said to a free conversation. While all are busy, it waits and grows.
+  // A question goes at once. Ordinary sentences go one bundle at a time, so there is always a place left for a question.
   async function look(x) {
     const a = agentsOf(x).answerer;
     while (x === s && x.pending.length && (x.on || x.finishing)) {
       const text = x.pending.map((l) => l.fixed ?? l.text).join(' ');
       if (count(text) < 4 && !x.asked) return; // "okay" and the like wait for the next piece
       if (!x.warm || !a.free()) return;
+      if (!x.asked && !x.pending.some((l) => asks(l.fixed ?? l.text)) && [...x.jobs.keys()].some((j) => j.plain && !j.web)) return;
       const lines = x.pending, asked = x.asked;
       x.pending = []; x.asked = false;
       await Promise.race([answer(x, a, lines, lines.map(told).join(' '), asked), new Promise((r) => setTimeout(r, 0))]);
@@ -84,7 +89,7 @@ export function createLive({
   }
   // You picked the strong one yourself, for this one question. It works beside the quick one, takes its time, and has no time limit to be shown.
   async function answer(x, a, lines, text, asked, strongly = false) {
-    const job = {}, before = x.lines.filter((l) => !lines.includes(l) && l.at > now() - 180_000).map(told).join(' ');
+    const job = { plain: !asked && !strongly && !lines.some((l) => asks(l.fixed ?? l.text)) }, before = x.lines.filter((l) => !lines.includes(l) && l.at > now() - 180_000).map(told).join(' ');
     const twins = [...x.jobs.values()], notes = memory.find(lines.map((l) => l.fixed ?? l.text).join(' ')), born = lines.at(-1).at;
     const meeting = memory.meeting?.(x.started) ?? '';
     const input = [meeting && `From their calendar, probably this talk: ${meeting}`, before && `Said before: ${before}`, memory.me() && `How they like help:\n${memory.me()}`, notes.length && `From their own notes:\n${notes.join('\n')}`,
@@ -103,14 +108,14 @@ export function createLive({
       if (!made[i]) {
         // A word card that comes after its answer gets the time of the answer.
         const late = (c.kind === 'cue' && !x.cues && !(asked && !i)) || now() - born > (strongly ? Infinity : asked ? 90_000 : web && c.kind !== 'cue' ? webMs : c.kind === 'cue' && !i ? cueMs : answerMs);
-        if (late || (!(asked && !i) && x.cards.slice(-8).some((o) => sameTitle(o.title, c.title)))) { made[i] = null; return; }
+        if (late || (!(asked && !i) && x.cards.slice(-8).some((o) => (c.kind === 'answer' ? o.kind === 'answer' && sameTitle(o.title, c.title, true) : sameTitle(o.title, c.title))))) { made[i] = null; return; }
         made[i] = { n: x.nextCard++, at: now(), done: false };
         x.cards.push(made[i]);
       }
       Object.assign(made[i], { kind: c.kind, title: strongly ? `Strong: ${c.title}` : c.title, ...(strongly && { strong: true }), text: c.text, more: c.more, source: c.source });
     });
     try {
-      const said = await a.ask(input, { ms: strongly ? 240_000 : 75_000, signal: end.signal, onText: show, onTool: () => { web = true; } });
+      const said = await a.ask(input, { ms: strongly ? 240_000 : 75_000, signal: end.signal, onText: show, onTool: () => { web = job.web = true; setTimeout(() => look(x), 0); } });
       if (said === null) { if (strongly) throw new Error('busy'); x.pending = [...lines, ...x.pending]; x.asked ||= asked; return; }
       show(said);
       for (const c of made) if (c) { c.done = true; x.dirty = true; }
@@ -163,6 +168,7 @@ export function createLive({
     if (!x?.on) return;
     const t = now();
     if (x.dirty && t - x.keptAt >= keepMs) { x.dirty = false; x.keptAt = t; save(x, 'keep'); }
+    if (x.pending.length) look(x);
     if (t - x.noteAt >= noteMs) write(x);
     if (t - x.fixAt >= fixMs) fix(x);
     // Paused, the microphone may be off: wait an hour, not ten minutes.

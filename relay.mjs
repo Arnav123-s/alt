@@ -533,7 +533,7 @@ Answer in plain text under 60 words, answer first, no markdown. Just talk: do no
   const hermesHome = join(process.env.LOCALAPPDATA ?? homedir(), 'hermes', 'profiles');
   const noHermes = () => (config.hermes === false || !existsSync(join(hermesHome, answer)) || !existsSync(join(hermesHome, notes)) ? 'Hermes is not set up on this computer.' : '');
   const room = (name) => join(home, 'hermes', name); // our own folders, so cleaning up can only touch our own chats
-  const answerer = createHermes({ profile: answer, cwd: room('class'), conversations: 2, hedgeMs: 5000, warmUp: 'Latest words: Okay, so.' });
+  const answerer = createHermes({ profile: answer, cwd: room('class'), conversations: 4, quick: 2, hedgeMs: 5000, warmUp: 'Latest words: Okay, so.' });
   const noter = createHermes({ profile: notes, cwd: room('notes'), conversations: config.fixWords ? 2 : 1 });
   const FIX = 'This is a cleaning job, not a note. Below are numbered subtitle lines from a live microphone. Fix only words that were clearly misheard, plus capitals and punctuation. Do not reword, shorten, add or answer anything. Reply only with the lines you changed, as: number: fixed line\n\n';
   const vault = config.vault ?? '', memory = createMemory({ vault });
