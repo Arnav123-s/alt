@@ -27,6 +27,13 @@ test("don't keep removes this talk's files and no others; a label cannot leave i
   assert.deepEqual(readdirSync(join(x.vault, 'Raw')), ['other.md']); assert.deepEqual(readdirSync(join(x.vault, 'Talks', 'Biology')), []); assert.deepEqual(readdirSync(x.local), []);
   assert.equal(cleanLabel('../../Bio/logy: "101"'), 'Bio logy 101'); assert.match(noteName({ started, label: '' }), /^2026-12-06 09-05 Talk$/);
 });
+test('everyday words never bring in a note about something else', async (t) => {
+  const x = rig(t); mkdirSync(join(x.vault, 'Talks'), { recursive: true });
+  writeFileSync(join(x.vault, 'Talks', 'Biology.md'), '- Osmosis is water moving through a membrane.\n- What does the teacher want us to know about the exam next week\n'); writeFileSync(join(x.vault, 'Talks', 'Rent.md'), '- They talked about what the rent should be when the lease ends.\n- People think this could take more time than that.\n- The treaty ended the war between France and Spain.\n- The lease in Spain ended badly for him.\n');
+  const m = createMemory(x); await m.load();
+  for (const q of ['What does a transformer do and what is it about?', 'What do people think about the new phone?', 'How much time does that take?', 'What is this?', '']) assert.deepEqual(m.find(q), [], q);
+  assert.match(m.find('What is osmosis?').join('|'), /^Biology: Osmosis[^|]*$/); assert.match(m.find('Which treaty ended the war with Spain?')[0], /treaty/);
+});
 test('old notes are found by their unusual words, and made-up examples are left out', async (t) => {
   const x = rig(t); mkdirSync(x.vault); createStore(x).finish(talk()); mkdirSync(join(x.vault, 'Talks', 'Biology (example)')); writeFileSync(join(x.vault, 'Talks', 'Biology (example)', 'a.md'), '- Mitochondria made up energy example line'); writeFileSync(join(x.vault, 'Me.md'), '# Me\n- Short answers.\n');
   const m = createMemory(x); await m.load(); const found = m.find('How do mitochondria make energy?'); assert.equal(found.length, 1); assert.match(found[0], /^2026-12-06 09-05 Biology: Mitochondria turn/); assert.deepEqual(m.find('What is the weather?'), []); assert.equal(m.me(), '- Short answers.');

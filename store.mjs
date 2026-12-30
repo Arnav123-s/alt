@@ -92,7 +92,8 @@ export function createStore({ local, vault = '', copy }) {
 }
 
 // Finds lines in earlier clean notes that share unusual words with what was just said.
-const wordsOf = (t) => new Set(t.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []);
+const EVERYDAY = new Set(`about above actually after again against almost along already also although always another anybody anyone anything around away back because been before began being below best better between both bring call called came cannot come comes coming could days didn does doesn doing done down during each either else enough even ever every everybody everyone everything explain find first from full gets getting give gives goes going gone good great hard have having hear heard help here high himself into just keep kind knew know known knows last later least leave left less like likely little long look looking lots made main make makes making many matter maybe mean means might more most much must myself name need needs never next nice nothing okay once only onto open other others over part people perhaps place please point probably question quite rather really right said same says seem seems shall should show side since some somebody someone something sometimes soon still such sure take takes taking talk talked talking tell than thank thanks that their them themselves then there these they thing things think this those though thought through time times today together told tomorrow took toward tried true trying turn under understand until upon used uses using usually very want wanted wants week well went were what whatever when where whether which while whole whose will with within without word words work works would year years yesterday your yours yourself`.split(' '));
+const wordsOf = (t) => new Set((t.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []).filter((w) => !EVERYDAY.has(w)));
 export function createMemory({ vault = '', most = 300 }) {
   let lines = [], seen = new Map(), me = '', meetings = [];
   return {
@@ -128,12 +129,14 @@ export function createMemory({ vault = '', most = 300 }) {
     me: () => me,
     // The meeting you are in: the one that began last, from 10 minutes before it starts.
     meeting: (now) => meetings.filter((m) => m.from - 600_000 <= now && now <= m.to).sort((a, b) => b.from - a.from)[0]?.text ?? '',
-    find(text, n = 10) {
-      const want = [...wordsOf(text)].filter((w) => seen.has(w));
+    // Two words in common, or the only one there is to look for ("What is osmosis?"). Much weaker matches than the best one are left out.
+    find(text, n = 6) {
+      const all = wordsOf(text), want = [...all].filter((w) => seen.has(w)), need = Math.min(2, all.size);
       if (!want.length) return [];
       const worth = (w) => Math.log(1 + lines.length / seen.get(w));
-      return lines.map((l) => { const hit = want.filter((w) => l.words.has(w)); return { l, hit: hit.length, score: hit.reduce((s, w) => s + worth(w), 0) }; })
-        .filter((x) => x.hit >= 2).sort((a, b) => b.score - a.score).slice(0, n).map((x) => `${x.l.page}: ${x.l.text}`);
+      const found = lines.map((l) => { const hit = want.filter((w) => l.words.has(w)); return { l, hit: hit.length, score: hit.reduce((s, w) => s + worth(w), 0) }; })
+        .filter((x) => x.hit >= need).sort((a, b) => b.score - a.score);
+      return found.filter((x) => x.score >= found[0].score / 2).slice(0, n).map((x) => `${x.l.page}: ${x.l.text}`);
     },
   };
 }

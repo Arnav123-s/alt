@@ -9,8 +9,8 @@ const pcm = Buffer.alloc(3200), NOTE = 'label: Biology\n# Cells\n\n## Summary\nC
 const card = (kind, title, text = 'Because.') => `KIND: ${kind}\nTITLE: ${title}\nTEXT: ${text}\nMORE: none\nSOURCE: none\nPICTURE: none`;
 function rig(t, more = {}) {
   const x = { ears: [], asked: [], noted: [], log: [], busy: 0, room: more.room ?? 2, answer: more.answer ?? (() => 'none'), note: more.note ?? (() => NOTE) };
-  const answerer = { warm: async () => {}, free: () => x.busy < x.room, rest() { x.rested = true; }, close: async () => {}, async ask(text, o) { if (x.busy >= x.room) return null; x.busy++; x.asked.push(text); try { const said = await x.answer(text, o); o.onText?.(said); return said; } finally { x.busy--; } } };
-  const noter = { warm() {}, rest() {}, close: async () => {}, async ask(text) { x.noted.push(text); return x.note(text); } };
+  const answerer = { warm: async () => {}, free: () => x.busy < x.room, rest() { x.rested = true; }, forget: async () => { x.forgot = [...(x.forgot ?? []), `answers, finishing: ${x.live.view().live.finishing}`]; }, close: async () => {}, async ask(text, o) { if (x.busy >= x.room) return null; x.busy++; x.asked.push(text); try { const said = await x.answer(text, o); o.onText?.(said); return said; } finally { x.busy--; } } };
+  const noter = { warm() {}, rest() {}, forget: async () => { x.forgot = [...(x.forgot ?? []), `notes after ${x.noted.length}`]; }, close: async () => {}, async ask(text) { x.noted.push(text); return x.note(text); } };
   const store = Object.fromEntries(['keep', 'publish', 'finish', 'forget'].map((how) => [how, (s) => { if (x.broken) throw new Error('no folder'); x.log.push([how, s.note, s.lines.map((l) => l.text)]); }]));
   x.live = createLive({ makeEar: (on) => { const e = { on, got: [], send: (b) => e.got.push(b), finish: async () => { e.ended = true; e.last?.(); } }; x.ears.push(e); return e; }, answerer, noter, demo: makeDemo({ stepMs: 10 }), store: { ...store, labels: () => ['Maths'] }, tickMs: 5, keepMs: 5, noteMs: 1e6, retryMs: 5, ...more.live });
   t.after(() => x.live.close());
@@ -27,6 +27,10 @@ test('a card is read while it is still being written, and never before its form 
   assert.equal(readCard('KIND: answer\nTITLE: Why gre').titled, false);
   const whole = readCard('**KIND:** cue\n**TITLE:** ATP\n**TEXT:** Energy money of the cell.\nMORE: Line one.\nLine two.\nSOURCE: Biology 3 Oct\nPICTURE: none');
   assert.deepEqual([whole.kind, whole.title, whole.text, whole.more, whole.source], ['cue', 'ATP', 'Energy money of the cell.', 'Line one.\nLine two.', 'Biology 3 Oct']);
+});
+test('a talk that ends is cleared from both helpers, after its last note, so the next talk cannot mix it in', async (t) => {
+  const x = rig(t); await x.begin(); x.say('Today we talk about how cells make energy.'); assert.equal(x.forgot, undefined, 'never during the talk'); x.live.stop({}); await until(() => x.forgot?.length === 2);
+  assert.deepEqual(x.forgot.sort(), ['answers, finishing: false', 'notes after 1']);
 });
 test('one reply can bring an answer and a word card: the answer first, and neither pushes the other away', async (t) => {
   const both = `${card('answer', 'Why are leaves green?')}\n\n${card('cue', 'Chlorophyll', 'The green stuff in leaves.')}`; let clock = 1e6;

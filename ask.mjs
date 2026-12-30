@@ -108,7 +108,7 @@ export function createAsk({ id = 'ask', name = 'Ask', hermes, plan = null, model
       if (!browse && now() - readAt > reloadMs) { readAt = now(); await memory.load().catch((e) => console.error('notes not read:', e.message)); }
       const notes = browse ? [] : memory.find(text), me = browse ? '' : memory.me();
       const input = [LEAD, browse ? `${BROWSE}\n${OPEN}` : WEB, !browse && LEVEL, !browse && !plan && ROOM, helper && SEND, plan && STRONG, me && `How they like help:\n${me}`,
-        notes.length && `From their own notes and saved chats (name the note in SOURCE if you use one):\n${notes.join('\n')}`, past.length && `Said before:\n${past.map((p) => `They asked: ${p.asked}\nYou answered: ${p.reply}`).join('\n')}`,
+        notes.length && `From their own notes and saved chats, picked by matching words, so they can be about something else. Use one only if it is about the latest words; otherwise leave it out and do not mention it (name the note in SOURCE if you use one):\n${notes.join('\n')}`, past.length && `Said before:\n${past.map((p) => `They asked: ${p.asked}\nYou answered: ${p.reply}`).join('\n')}`,
         check && 'The last answer came from a quicker helper and may be wrong or thin. Check it, and give a better one.', `Latest words: ${text}`].filter(Boolean).join('\n');
       const tool = (name) => { if (mine === turn && !view.reply) view = { ...view, tool: name }; };
       const work = browse ? answer : (q, t, how, x) => withHelper(q, t, `${notes.join('\n')}\n${me}`, how, x);

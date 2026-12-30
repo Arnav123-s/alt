@@ -92,7 +92,7 @@ export function createLive({
     const job = { plain: !asked && !strongly && !lines.some((l) => asks(l.fixed ?? l.text)) }, before = x.lines.filter((l) => !lines.includes(l) && l.at > now() - 180_000).map(told).join(' ');
     const twins = [...x.jobs.values()], notes = memory.find(lines.map((l) => l.fixed ?? l.text).join(' ')), born = lines.at(-1).at;
     const meeting = memory.meeting?.(x.started) ?? '';
-    const input = [meeting && `From their calendar, probably this talk: ${meeting}`, before && `Said before: ${before}`, memory.me() && `How they like help:\n${memory.me()}`, notes.length && `From their own notes:\n${notes.join('\n')}`,
+    const input = [meeting && `From their calendar, probably this talk: ${meeting}`, before && `Said before: ${before}`, memory.me() && `How they like help:\n${memory.me()}`, notes.length && `From their own notes, picked by matching words, so they can be about something else. Use one only if it is about the latest words; otherwise leave it out and do not mention it:\n${notes.join('\n')}`,
       x.cards.length && `Cards already shown: ${x.cards.slice(-8).map((c) => c.title).join('; ')}`, twins.length && `Being answered right now: ${twins.join(' / ')}`,
       strongly && `${WEB} Being right matters more than being quick. MORE may be up to 700 letters, each point on its own line. If a quick card already answered this, check it and give a better answer.`,
       `Latest words: ${text}`, asked && 'The listener asks you for help with this now: answer the latest question, or explain the latest idea. Do not reply none.'].filter(Boolean).join('\n');
@@ -189,7 +189,8 @@ export function createLive({
     // Without a clean note the words are kept, and the next start tries the folder again.
     if (x.kept && x.lines.length) save(x, 'finish');
     x.finishing = false;
-    for (const a of Object.values(agentsOf(x))) a?.rest?.();
+    // The next talk starts with an empty head: nothing of this one may turn up in its answers or note.
+    for (const a of Object.values(agentsOf(x))) { a?.forget?.()?.catch?.((e) => console.error('not cleared:', e.message)); a?.rest?.(); }
   }
 
   const view = () => s && {
