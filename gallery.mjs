@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { scenes } from './app/src/scenes.mjs';
 import { view } from './app/src/core.mjs';
-import { route } from './see.mjs';
+import { lit, route } from './see.mjs';
 
 const here = import.meta.dirname, SCREENS = 5175, SIM = 9898, sim = `http://127.0.0.1:${SIM}/api`, out = join(here, 'shots', 'screens');
 const home = mkdtempSync(join(tmpdir(), 'g2-gallery-')), wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -20,10 +20,10 @@ try {
   for (let i = 0; i < 80 && !(await picture().catch(() => '')).length; i++) await wait(250);
   let last = Buffer.alloc(0); const missing = [];
   for (const [name, s] of scenes) {
-    const map = !!(view(s).map && s.nav?.at);
+    const seen = (p) => (view(s).map.arrow ? s.nav.at.misses || lit(p, 0, 576) > 50 : route(p)), map = !!(view(s).map && s.nav?.at);
     // Wait until the picture is new, has its map if it should, and has stopped changing.
-    for (let i = 0, before; i < 40; i++) { const p = await picture(); if (p.length > 4000 && !p.equals(last) && before?.equals(p) && (!map || route(p))) { last = p; break; } before = p; await wait(150); }
-    if (map && !route(last)) missing.push(name);
+    for (let i = 0, before; i < 40; i++) { const p = await picture(); if (p.length > 4000 && !p.equals(last) && before?.equals(p) && (!map || seen(p))) { last = p; break; } before = p; await wait(150); }
+    if (map && !seen(last)) missing.push(name);
     writeFileSync(join(out, `${name}.png`), last);
     await fetch(`${sim}/input`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"action":"click"}' });
   }

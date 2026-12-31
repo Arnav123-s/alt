@@ -2,7 +2,7 @@
 import { getTextWidth, measureTextWrap, pxTruncate } from '@evenrealities/pretext';
 
 import { browser, goesTo, source, WEB, webAct, webPage, webUpdate } from './browse.mjs';
-import { AVOID, LIST_MS, SIDES, WAYS, ears, mapsAct, mapsPage, mapsUpdate } from './maps.mjs';
+import { AVOID, LIST_MS, CARS, SIDES, WORDS, WAYS, ears, mapsAct, mapsPage, mapsUpdate } from './maps.mjs';
 import { PAGES, called as placeCalled, homely, isHome, label, named } from './saved.mjs';
 import { LOW } from './minimap.mjs';
 import { command, isQuestion, NAMES } from './say.mjs';
@@ -16,7 +16,7 @@ export const start = (settings, now = 0) => ({
   devices: settings.devices, prompts: settings.prompts,
   device: settings.devices.some((d) => d.id === settings.device) ? settings.device : '', using: settings.using && typeof settings.using === 'object' ? settings.using : {}, slow: {}, // '' picks a computer by itself
   hey: settings.hey === true, dark: null, name: NAMES.includes(settings.name) ? settings.name : NAMES[0], awake: false, hears: null, due: null, wait: null, waits: 0,
-  subs: true, choice: settings.choice ?? {}, by: WAYS.includes(settings.by) ? settings.by : 'walk', avoid: AVOID.includes(settings.avoid) ? settings.avoid : 'nothing', side: SIDES.includes(settings.side) ? settings.side : SIDES[0], places: named(settings.places), priv: settings.priv === true, bare: false, browse: settings.browse === true, plain: settings.plain === true, model: typeof settings.model === 'string' ? settings.model : undefined, miles: !!settings.miles, nav: null, here: null, hereAt: 0, hereOld: false, clock: '', battery: null, status: {}, data: {}, seen: {}, talk: null, stack: [{ name: 'home' }], note: '', since: now, revision: 0,
+  subs: true, choice: settings.choice ?? {}, by: WAYS.includes(settings.by) ? settings.by : 'walk', avoid: AVOID.includes(settings.avoid) ? settings.avoid : 'nothing', side: SIDES.includes(settings.side) ? settings.side : SIDES[0], mapWords: WORDS.includes(settings.mapWords) ? settings.mapWords : '', carView: CARS.includes(settings.carView) ? settings.carView : CARS[0], places: named(settings.places), priv: settings.priv === true, bare: false, browse: settings.browse === true, plain: settings.plain === true, model: typeof settings.model === 'string' ? settings.model : undefined, miles: !!settings.miles, nav: null, here: null, hereAt: 0, hereOld: false, clock: '', battery: null, status: {}, data: {}, seen: {}, talk: null, stack: [{ name: 'home' }], note: '', since: now, revision: 0,
 });
 export const screen = (s) => s.stack[s.stack.length - 1];
 const deviceOf = (s, id) => s.devices.find((d) => d.id === id);

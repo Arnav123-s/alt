@@ -20,7 +20,7 @@ try {
   writeFileSync(join(home, 'config.json'), JSON.stringify({ deviceId: 'laptop', deviceName: 'Laptop', port: RELAY, token, cwd: join(home, 'work'), terminalUrl: 'http://127.0.0.1:9', hermes: false }));
   writeFileSync(join(home, 'devices.json'), JSON.stringify([{ id: 'laptop', name: 'Laptop', url: `http://127.0.0.1:${RELAY}`, token }]));
   run('node relay.mjs', here); run(`npx vite --port ${SCREENS} --bypass-lock`, join(here, 'app')); await up(`http://127.0.0.1:${RELAY}/api/live`, { headers: { Authorization: `Bearer ${token}` } }); await up(`http://127.0.0.1:${SCREENS}/setup.json`);
-  const glasses = run(`evenhub-simulator --aid no-such-microphone --automation-port ${SIM} http://127.0.0.1:${SCREENS}/?bluetooth`, here); await up(`${sim}/screenshot/glasses`); await wait(4500);
+  const glasses = run(`evenhub-simulator --aid no-such-microphone --automation-port ${SIM} "http://127.0.0.1:${SCREENS}/?bluetooth&car=streets"`, here); await up(`${sim}/screenshot/glasses`); await wait(4500);
   caption = 'Test copy, nothing set up. Home: swipe to move, tap to choose'; await roll(1.5); for (let i = 0; i < 3; i++) await tap('down', 0.9);
   caption = 'Maps: a pretend drive in Chicago, on the real street map'; await tap('click', 1.4); await tap('down', 1.4); await tap('click', 1.4); await tap('click', 1.4); for (let i = 0; i < 6; i++) await tap('down', 1); // By: walk, bike, drive
  

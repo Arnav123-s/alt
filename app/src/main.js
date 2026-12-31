@@ -4,6 +4,8 @@ import { draw } from './draw.mjs';
 import { tilesOf, tilesOfPage } from './picture.js';
 import { apart, pointAt, prepare } from './nav.mjs';
 import { MAP, PARTS, drawMap, mapOf, steps } from './minimap.mjs';
+import { arrows } from './maps.mjs';
+import { drawSign, signOf } from './sign.mjs';
 import { corner, differs, evenly, glide, paceMs } from './glide.mjs';
 import { LOW } from './minimap.mjs';
 import { createMaps } from './mapsource.mjs'; import { browser, createWeb } from './browse.mjs';
@@ -28,6 +30,8 @@ if (import.meta.env.DEV && new URLSearchParams(location.search).has('hey')) { sa
 const setup = saved.devices ? {} : await fetch('setup.json', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({}));
 const devices = saved.devices ?? setup.devices ?? [];
 let state = start({ ...settings, miles: /-(US|GB)$/.test(navigator.language), ...saved, devices: devices.length ? devices : [{ id: 'none', name: 'No computer' }] }, Date.now());
+// For the checks: which picture to drive with (?car=streets), whatever the simulator still remembers.
+if (import.meta.env.DEV && new URLSearchParams(location.search).has('car')) state = { ...state, carView: new URLSearchParams(location.search).get('car'), mapWords: '' };
 let shown = null, polling = false, swiped = 0;
 
 // Screen updates run one at a time; only the newest one matters.
@@ -119,10 +123,21 @@ const blank = () => { sent = []; todo = []; clearTimeout(beat); };
 const soon = (ms) => { clearTimeout(beat); beat = setTimeout(render, ms); };
 const limit = (work, ms) => { let timer; return Promise.race([work, new Promise((r) => { timer = setTimeout(r, ms, 'no answer'); })]).finally(() => clearTimeout(timer)); };
 const half = async (i) => { piece.getContext('2d').drawImage(canvas, 0, -i * piece.height); return new Uint8Array(await (await new Promise((r) => piece.toBlob(r, 'image/png'))).arrayBuffer()); };
+// The still arrow of a drive: a new picture only when it looks different, and after a lost one the arrow of now, never an old one.
+let sign = null;
+async function paintSign() {
+  sign = signOf(state, sign); const key = JSON.stringify(sign.look); if (sent[0]?.key === key) return;
+  drawSign(pen, sign.look);
+  const result = await limit(bridge.updateImageRawData(new ImageRawDataUpdate({ containerID: 20, containerName: 'map0', imageData: await half(0) })), 6000);
+  if (/success/i.test(String(result))) { sent[0] = { key }; fails = 0; return; }
+  console.info('map picture', String(result)); fails++; hold = Date.now() + (fails < 3 ? 150 : Math.min(30_000, 1000 * 2 ** (fails - 3))); soon(hold - Date.now());
+}
 async function paintMap() {
   const { nav, here } = state, t = Date.now();
   if (!nav?.route || !here) return;
   if (t < hold) return soon(hold - t);
+  if (arrows(state)) return paintSign();
+  if (!land) explore();
   const every = paceMs({ nav, battery: state.battery, mic: !!mic, bending });
   if (!todo.length) {
     const key = [nav.n, nav.zoom, nav.swiped, nav.route.total, nav.leg, nav.route.cameras?.length, land?.lat, land?.lon, land?.part].join(), other = sent.length < PARTS || sent.some((x) => x.key !== key);
@@ -152,7 +167,7 @@ async function paintMap() {
 // The streets around you, a new piece every 300 metres.
 async function explore() {
   const { nav, here } = state;
-  if (!nav || !here || Date.now() < landing || (land && !land.part && apart([here.lat, here.lon], [land.lat, land.lon]) < 300)) return;
+  if (!nav || !here || arrows(state) || Date.now() < landing || (land && !land.part && apart([here.lat, here.lon], [land.lat, land.lon]) < 300)) return;
   landing = Infinity; let again = 0;
   try { land = await askMaps('around', { lat: here.lat, lon: here.lon, by: nav.by }, 25000); again = land.part ? 3000 : 0; misses = 0; render(); } catch (x) { console.warn('streets', x.message); again = Math.min(20_000, 1500 * 2 ** misses++); }
   // Also when you stand still and no new position comes in.

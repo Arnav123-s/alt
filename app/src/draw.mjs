@@ -56,14 +56,17 @@ function drawing(v, top) {
 // The turn is dim while it is far away and lights up when it comes near.
 // Or all of it on one side, if you like the other half of the lens empty: words above the map, time and distance beside it.
 const COLUMN = 300;
+// With the still arrow the words stand right beside it, or on one side right above it, so one look takes in both and none is up at the road.
 function map({ map: m }, top) {
+  const beside = (t, width) => (m.arrow && m.side !== 'left' && t && lineCount(t, { width: width - 8 - SPARE }) === 1 ? push(t, width - 8 - SPARE, 1) : t);
+  const low = (t, width) => (m.arrow && !m.when && lineCount(t, { width: width - 8 }) === 1 ? `\n${t}` : t);
   if (m.side === 'left' || m.side === 'right') {
     const x = m.side === 'left' ? 0 : W - COLUMN, y = H - MAP.height - 4 * ROW - 8, mapX = m.side === 'left' ? 0 : W - MAP.width, footX = m.side === 'left' ? MAP.width : x;
-    const boxes = [...top, text(3, 'when', x, y, COLUMN, tall(1), pxTruncate(m.when, COLUMN - 8 - SPARE), dim), text(4, 'step', x, y + ROW, COLUMN, tall(2), fit(m.step, COLUMN, 2), m.far ? dim : {}), text(5, 'then', x, y + 3 * ROW, COLUMN, tall(1), pxTruncate(m.then, COLUMN - 8 - SPARE), dim),
+    const boxes = [...top, text(3, 'when', x, y, COLUMN, tall(1), beside(pxTruncate(m.when, COLUMN - 8 - SPARE), COLUMN), dim), text(4, 'step', x, y + ROW, COLUMN, tall(2), low(beside(fit(m.step, COLUMN, 2), COLUMN), COLUMN), m.far ? dim : {}), text(5, 'then', x, y + 3 * ROW, COLUMN, tall(1), beside(pxTruncate(m.then, COLUMN - 8 - SPARE), COLUMN), dim),
       text(6, 'foot', footX, H - tall(4), COLUMN - MAP.width, tall(4), m.foot.split(/ {3,}/).map((t) => pxTruncate(t, COLUMN - MAP.width - 8)).join('\n'), dim)];
     return { containerTotalNum: boxes.length + PARTS, textObject: boxes, imageObject: [...Array(PARTS)].map((_, i) => ({ containerID: 20 + i, containerName: `map${i}`, xPosition: mapX, yPosition: H - MAP.height + i * MAP.height / PARTS, width: MAP.width, height: MAP.height / PARTS })) };
   }
-  const w = W - MAP.width - 8, boxes = [...top, text(3, 'when', 0, H - 8 - 5 * ROW, w, tall(1), pxTruncate(m.when, w - 8 - SPARE), dim), text(4, 'step', 0, H - 8 - 4 * ROW, w, tall(2), fit(m.step, w, 2), m.far ? dim : {}), text(5, 'then', 0, H - 8 - 2 * ROW, w, tall(1), pxTruncate(m.then, w - 8 - SPARE), dim), text(6, 'foot', 0, H - tall(1), w, tall(1), pxTruncate(m.foot, w - 8), dim)];
+  const w = W - MAP.width - 8, boxes = [...top, text(3, 'when', 0, H - 8 - 5 * ROW, w, tall(1), beside(pxTruncate(m.when, w - 8 - SPARE), w), dim), text(4, 'step', 0, H - 8 - 4 * ROW, w, tall(2), low(beside(fit(m.step, w, 2), w), w), m.far ? dim : {}), text(5, 'then', 0, H - 8 - 2 * ROW, w, tall(1), beside(pxTruncate(m.then, w - 8 - SPARE), w), dim), text(6, 'foot', 0, H - tall(1), w, tall(1), beside(pxTruncate(m.foot, w - 8 - (m.arrow ? SPARE : 0)), w), dim)];
   return { containerTotalNum: boxes.length + PARTS, textObject: boxes, imageObject: [...Array(PARTS)].map((_, i) => ({ containerID: 20 + i, containerName: `map${i}`, xPosition: W - MAP.width, yPosition: H - MAP.height + i * MAP.height / PARTS, width: MAP.width, height: MAP.height / PARTS })) };
 }
 

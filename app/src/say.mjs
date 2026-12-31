@@ -1,5 +1,6 @@
 // "Hey Alt, ...": finds the name in what was heard, and turns an order into something the app can do.
 // Plain rules, no AI: instant and free. No name, no order: a teacher who says "stop listening" does nothing.
+import { onlyNumber } from './address.mjs';
 export const NAMES = ['Alt', 'Jarvis', 'Iris', 'Atlas'];
 // As the listener really writes them. "Hey Alt" said fast comes out as "Kalt".
 const HEARD = { Alt: 'alt|ault', Jarvis: "jarvis|jervis|jarvas|jarvis's", Iris: 'iris|irises', Atlas: 'atlas' }, FAST = { Alt: '|kalt' };
@@ -13,8 +14,8 @@ const NOSAVE = "(?:don't|without|never|no need to) (?:save|saving|keep|keeping|s
 // People pause after the name, and before "don't save": the listener then gives two pieces. This puts them together.
 export function createCaller({ name, now = Date.now, waitMs = 6000, moreMs = 5000 }) {
   let until = 0, more = 0, skip = false, held = '';
-  // "New chat on the": the rest is still coming.
-  const half = (order) => { if (!/\b(?:the|my|a|an|to)$/.test(tidy(order))) return false; held = order.replace(/[\s.,!?;:]+$/, ''); until = now() + waitMs; more = 0; return true; };
+  // "New chat on the", "take me to twenty two": the rest is still coming.
+  const half = (order) => { if (!/\b(?:the|my|a|an|to)$/.test(tidy(order)) && !onlyNumber(command(order)?.place ?? '')) return false; held = order.replace(/[\s.,!?;:]+$/, ''); until = now() + waitMs; more = 0; return true; };
   const hear = (text) => {
     if (skip) { skip = false; return { before: text, order: null }; }
     // The listener can lose the "Hey": the name, alone, counts too.

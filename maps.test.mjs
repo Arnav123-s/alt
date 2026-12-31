@@ -14,6 +14,11 @@ test('a spoken wish becomes a short search near you, asked once', async () => {
   assert.equal(urls.length, 1); assert.equal(urls[0].searchParams.get('q'), 'zoo');
   await assert.rejects(m.find({ text: ' ', ...here }), /Say where/); await assert.rejects(m.find({ text: 'zoo', lat: null, lon: 1 }), /Where are you/);
 });
+test('a spoken address is searched as you would type it, and tried once more with its number', async () => {
+  const q = []; const m = maps(async (u) => { q.push(new URL(u).searchParams.get('q')); return json({ features: [] }); });
+  await m.find({ text: 'Take me to twenty two, King Drive.', ...here }); await m.find({ text: 'Twenty two Broadway', ...here }); await m.find({ text: 'Zoo', ...here });
+  assert.deepEqual(q, ['22 King Drive', 'Twenty two Broadway', '22 Broadway', 'Zoo']);
+});
 test('the free servers are asked at most once a second, and a failure is said in plain words', async () => {
   const clock = { t: 5000 }, at = []; const m = maps(async () => { at.push(clock.t); return json({ features: [] }); }, clock);
   await Promise.all(['a', 'b', 'c'].map((text) => m.find({ text, ...here }))); assert.ok(at[1] - at[0] >= 1000 && at[2] - at[1] >= 1000);

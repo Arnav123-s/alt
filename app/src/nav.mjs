@@ -37,6 +37,10 @@ export function distance(m, miles) {
   if (miles) { const ft = m * 3.28084; return ft < 1000 ? `${round(ft, 100, 500)} ft` : `${(m / 1609.34).toFixed(m < 16093 ? 1 : 0)} mi`; }
   return m < 950 ? `${round(m, 100, 300)} m` : `${(m / 1000).toFixed(m < 10_000 ? 1 : 0)} km`;
 }
+// From how far a turn in a car is near: 25 seconds before it, or 400 metres.
+export const soonM = (speed) => Math.max(400, (speed > 0 ? speed : 0) * 25);
+// Which exit of a roundabout. The way out of it is a step of its own and does not say the number again.
+export const exitOf = (route, i) => { const one = route.steps[i], before = route.steps[i - 1]; return one?.turn !== 'round' ? undefined : one.exit ?? (before?.turn === 'round' ? before.exit : undefined); };
 export const lasting = (s) => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 // A point some way along the route, for the pretend walk.
 export function pointAt(route, along) {

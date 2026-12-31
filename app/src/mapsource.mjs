@@ -4,6 +4,7 @@
 // Overpass knows speed cameras and what is nearby, Transitous has trains and buses.
 import { Refuse } from './refuse.mjs';
 import { apart, flat } from './nav.mjs';
+import { numbered, placeWords } from './address.mjs';
 
 // The app may only reach these (pack-app.mjs puts them in its list).
 export const HOSTS = ['https://photon.komoot.io', 'https://valhalla1.openstreetmap.de', 'https://tiles.openfreemap.org', 'https://overpass-api.de', 'https://api.transitous.org'];
@@ -96,16 +97,6 @@ export function bends(line, steps = []) {
 }
 const NEARBY = { Coffee: 'amenity=cafe', Food: 'amenity=restaurant', 'Fast food': 'amenity=fast_food', Groceries: 'shop=supermarket', Pharmacy: 'amenity=pharmacy', Toilets: 'amenity=toilets', 'Gas station': 'amenity=fuel', Charging: 'amenity=charging_station', Parking: 'amenity=parking', 'Cash machine': 'amenity=atm', Hospital: 'amenity=hospital' };
 
-// "Twelve King Street", "one twenty three Main Street": the listener writes numbers as words, the map has 12 and 123.
-const ONES = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' '), TENS = '- - twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
-const digits = (t) => {
-  if (!/\b(?:street|st|avenue|ave|road|rd|drive|dr|lane|way|court|boulevard|place|parkway|highway|circle|terrace)\b/i.test(t)) return t;
-  const w = t.toLowerCase().split(/[\s-]+/); let n = '', i = 0;
-  for (; i < w.length; i++) { const one = ONES.indexOf(w[i]), ten = TENS.indexOf(w[i]); if (ten > 1) { const u = ONES.indexOf(w[i + 1]); if (u > 0 && u < 10) { n += ten * 10 + u; i++; } else n += ten * 10; } else if (w[i] === 'hundred' && n) n += /^\d+$/.test(digitsOf(w[i + 1])) ? '' : '00'; else if (one >= 0) n += w[i - 1] === 'hundred' ? String(one).padStart(2, '0') : one; else break; }
-  return n && i < w.length ? `${n} ${t.split(/[\s-]+/).slice(i).join(' ')}` : t;
-};
-const digitsOf = (x) => { const a = ONES.indexOf(x), b = TENS.indexOf(x); return String(a >= 0 ? a : b > 1 ? b * 10 : ''); };
-
 // Is this the town that was said? Heard words are often a letter off, and "walk in clinic" names no town.
 const pairs = (t) => new Set([...t.slice(0, -1)].map((_, i) => t.slice(i, i + 2)));
 const alike = (name, said) => { const plain = (t) => String(t ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''), n = plain(name), a = pairs(n), b = pairs(plain(said).slice(0, n.length)); return a.size > 0 && [...a].filter((x) => b.has(x)).length / Math.max(a.size, b.size) >= 0.6; };
@@ -126,8 +117,7 @@ export function createMaps({ fetch: get = fetch, now = Date.now, wait = (ms) => 
   const calm = (job) => { const mine = turn.then(async () => { const left = last + CALM_MS - now(); if (left > 0) await wait(left); last = now(); return job(); }); turn = mine.catch(() => {}); return mine; };
   return {
     async find({ text, lat, lon }) {
-      let words = String(text ?? '').replace(/\s+/g, ' ').trim().replace(/[.?!]+$/, '').replace(/^(please )?(take me to|navigate to|directions to|go to|find|where is) /i, '').replace(/^(the nearest|the closest|nearest|closest|the|a|an) /i, '').slice(0, 120), near = place({ lat, lon });
-      words = digits(words);
+      const words = placeWords(text), near = place({ lat, lon });
       if (!words) throw new Refuse(400, 'Say where you want to go.');
       const key = `${words.toLowerCase()} ${near.lat.toFixed(2)} ${near.lon.toFixed(2)}`;
       if (found.has(key)) return found.get(key);
@@ -144,7 +134,10 @@ export function createMaps({ fetch: get = fetch, now = Date.now, wait = (ms) => 
           hits = await photon({ q: split[1], lat: inside ? near.lat : y, lon: inside ? near.lon : x, zoom: 12, limit: 8, bbox: box.map((v) => v.toFixed(4)).join(',') });
         }
       }
-      if (!hits.length) hits = await photon({ q: words, lat: near.lat, lon: near.lon, zoom: 14, location_bias_scale: 0.3, limit: 8 });
+      const close = (q) => photon({ q, lat: near.lat, lon: near.lon, zoom: 14, location_bias_scale: 0.3, limit: 8 });
+      if (!hits.length) hits = await close(words);
+      // "Twenty two Broadway" has no word like Street in it. Only when nothing was found, for "Five Guys" is a place to eat.
+      if (!hits.length && numbered(words, true) !== words) hits = await close(numbered(words, true));
       const seen = new Set(), list = [];
       for (const f of hits) {
         const p = f.properties, street = [p.housenumber, p.street].filter(Boolean).join(' '), name = p.name || street || p.city, [x, y] = f.geometry.coordinates;
@@ -166,7 +159,7 @@ export function createMaps({ fetch: get = fetch, now = Date.now, wait = (ms) => 
       const j = await r.json().catch(() => null);
       if (!r.ok || !j?.trip?.legs?.length) throw r.status === 400 ? new Refuse(404, 'No way there was found.') : new Refuse(502, 'The route service failed. Try again.');
       const one = (trip) => { const leg = trip.legs[0], id = `r${++count}`; if (routes.size > 30) routes.delete(routes.keys().next().value); routes.set(id, leg.shape); return { id, by, tolls: !!leg.summary.has_toll, metres: Math.round(leg.summary.length * 1000), seconds: Math.round(leg.summary.time), cost: leg.summary.cost, line: unpack(leg.shape),
-        steps: leg.maneuvers.map((m) => ({ turn: turnOf(m.type), say: m.instruction.replace(/\.$/, ''), street: m.street_names?.[0] ?? '', at: m.begin_shape_index, seconds: Math.round(m.time) })) }; };
+        steps: leg.maneuvers.map((m) => ({ turn: turnOf(m.type), say: m.instruction.replace(/\.$/, ''), street: m.street_names?.[0] ?? '', ...(m.roundabout_exit_count > 0 && { exit: m.roundabout_exit_count }), at: m.begin_shape_index, seconds: Math.round(m.time) })) }; };
       return { ...one(j.trip), others: (j.alternates ?? []).filter((a) => a.trip?.legs?.length).map((a) => one(a.trip)) };
     },
     // Speed limits and fixed cameras along a route we made. Extra: each may be missing, and that is no error.
