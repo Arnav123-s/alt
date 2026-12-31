@@ -28,9 +28,9 @@ test('a card is read while it is still being written, and never before its form 
   const whole = readCard('**KIND:** cue\n**TITLE:** ATP\n**TEXT:** Energy money of the cell.\nMORE: Line one.\nLine two.\nSOURCE: Biology 3 Oct\nPICTURE: none');
   assert.deepEqual([whole.kind, whole.title, whole.text, whole.more, whole.source], ['cue', 'ATP', 'Energy money of the cell.', 'Line one.\nLine two.', 'Biology 3 Oct']);
 });
-test('a talk that ends is cleared from both helpers, after its last note, so the next talk cannot mix it in', async (t) => {
+test('a talk that ends is cleared from both helpers, the notes after the last note, so the next talk cannot mix it in', async (t) => {
   const x = rig(t); await x.begin(); x.say('Today we talk about how cells make energy.'); assert.equal(x.forgot, undefined, 'never during the talk'); x.live.stop({}); await until(() => x.forgot?.length === 2);
-  assert.deepEqual(x.forgot.sort(), ['answers, finishing: false', 'notes after 1']);
+  assert.deepEqual(x.forgot, ['answers, finishing: true', 'notes after 1']);
 });
 test('one reply can bring an answer and a word card: the answer first, and neither pushes the other away', async (t) => {
   const both = `${card('answer', 'Why are leaves green?')}\n\n${card('cue', 'Chlorophyll', 'The green stuff in leaves.')}`; let clock = 1e6;
@@ -96,8 +96,7 @@ test('a full stop that comes late joins the line it ends', async (t) => {
 test('stopping saves the last words, then the note; an empty start leaves nothing', async (t) => {
   const x = rig(t); await x.begin();
   x.say('Plants make their own food.'); x.ears[0].last = () => x.say('Goodbye everyone and see you.');
-  x.live.stop(); assert.throws(() => x.live.start({ client: 'a' }), /finishing/);
-  await until(() => !x.now().finishing);
+  x.live.stop(); await until(() => !x.now().finishing);
   const [how, note, lines] = x.log.at(-1); assert.deepEqual([how, note, lines.at(-1)], ['finish', '# Cells\n\n## Summary\nCells make energy.', 'Goodbye everyone and see you.']);
   assert.match(x.noted[0], /Labels already used: Maths/); assert.equal(x.now().label, 'Biology'); assert.ok(x.rested);
   const y = rig(t); await y.begin(); y.live.stop(); await until(() => !y.now().finishing); assert.ok(!y.log.some(([h]) => h === 'finish'));
@@ -179,4 +178,26 @@ test('Listen: a question goes at once while ordinary sentences wait for each oth
   x.say('Good morning to all of you.'); await until(() => x.asked.length === 1); x.say('Please open your books now.'); x.say('We are on page ninety today.'); await settle(); assert.equal(x.asked.length, 1, 'the second place stays free');
   x.say('So where is the energy made?'); await until(() => x.asked.length === 2); assert.match(x.asked[1], /Latest words: Please open your books now\. We are on page ninety today\. So where is the energy made\?/);
   x.say('Write this down for the exam.'); await settle(); assert.equal(x.asked.length, 2); open[0](); await until(() => x.asked.length === 3); assert.match(x.asked[2], /Latest words: Write this down/); open.forEach((f) => f());
+});
+test('a note that takes long does not keep you from starting the next talk, and both end up saved', async (t) => {
+  let done; const x = rig(t, { note: () => new Promise((r) => { done = () => r(NOTE); }) }); await x.begin(); x.say('The first talk is about plants and light.'); x.live.stop(); await until(() => done);
+  assert.equal(x.now().finishing, true); x.live.start({ client: 'b' }); assert.equal(x.now().on, true); assert.equal(x.now().client, 'b'); assert.equal(x.now().lines.length, 0);
+  x.rested = false; done(); await until(() => x.log.some(([how]) => how === 'finish')); await settle(); assert.match(x.log.find(([how]) => how === 'finish')[1], /Cells/); assert.equal(x.rested, false, 'the helpers stay awake for the new talk'); assert.equal(x.now().on, true);
+  x.ears[1].on.onFinal('What is the second talk about?'); await until(() => x.asked.length > 1); assert.doesNotMatch(x.asked.at(-1), /plants/);
+});
+test('a new talk writes no note and clears nothing until the old note is done, so the two never share a conversation', async (t) => {
+  const order = []; let done; const x = rig(t, { live: { noteMs: 20 }, note: (text) => { order.push(/plants/.test(text) ? 'old note' : 'new note'); return done ? NOTE : new Promise((r) => { done = () => { order.push('old note done'); r(NOTE); }; }); } });
+  x.live.close(); const strong = { forget: async () => { order.push('strong cleared'); }, ask: async () => 'none' }, noter = { warm() {}, forget: async () => { order.push('notes cleared'); }, ask: async (text) => x.note(text) }, ears = [];
+  const y = createLive({ makeEar: (on) => { ears.push(on); return { send() {}, async finish() {} }; }, answerer: { warm: async () => {}, free: () => true, ask: async () => 'none' }, noter, strong, demo: makeDemo(), store: { labels: () => [], keep() {}, publish() {}, finish() {}, forget() {} }, tickMs: 5, noteMs: 20 }); t.after(() => y.close());
+  y.start({ client: 'a' }); ears[0].onFinal('The first talk is about plants.'); y.stop(); await until(() => done); assert.deepEqual(order, ['strong cleared', 'old note'], 'the strong one is empty before a new talk can use it');
+  y.start({ client: 'b' }); ears[1].onFinal('The second talk is about bridges.'); await new Promise((r) => setTimeout(r, 120)); assert.equal(order.length, 2, 'the new talk waits with its note'); done(); await until(() => order.includes('new note'));
+  assert.deepEqual(order.slice(0, 5), ['strong cleared', 'old note', 'old note done', 'notes cleared', 'new note']);
+});
+test('a helper that does not start is tried again, and is never called ready before it is', async (t) => {
+  let n = 0; const said = [], y = createLive({ makeEar: () => ({ send() {}, async finish() {} }), answerer: { warm: async () => ++n > 1, free: () => true, ask: async () => 'none' }, noter: { warm() {} }, demo: makeDemo(), againMs: 60, log: (what) => said.push(what), store: { labels: () => [], keep() {}, publish() {}, finish() {}, forget() {} } }); t.after(() => y.close());
+  y.start({ client: 'a' }); await settle(); assert.match(y.view().live.problem, /No answers right now/); assert.ok(!said.some((x) => /ready/.test(x))); await until(() => n === 2); await settle(); assert.equal(y.view().live.problem, ''); assert.ok(said.some((x) => /answers ready/.test(x)));
+});
+test('while the helper is still waking up, the lens says so instead of nothing', async (t) => {
+  let clock = 1e6, up; const x = rig(t, { live: { now: () => clock } }); x.live.close(); const y = createLive({ makeEar: () => ({ send() {}, async finish() {} }), answerer: { warm: () => new Promise((r) => { up = r; }), free: () => true, ask: async () => 'none' }, noter: { warm() {} }, demo: makeDemo(), now: () => clock }); t.after(() => y.close());
+  y.start({ client: 'a' }); assert.equal(y.view().live.problem, ''); clock += 9000; assert.match(y.view().live.problem, /Answers start in a moment/); up(); await settle(); assert.equal(y.view().live.problem, '');
 });

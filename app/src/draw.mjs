@@ -54,7 +54,15 @@ function drawing(v, top) {
 
 // All in the lower half: words left, street map right. The upper half stays empty, so you see the road (the user, 2026-12-29).
 // The turn is dim while it is far away and lights up when it comes near.
+// Or all of it on one side, if you like the other half of the lens empty: words above the map, time and distance beside it.
+const COLUMN = 300;
 function map({ map: m }, top) {
+  if (m.side === 'left' || m.side === 'right') {
+    const x = m.side === 'left' ? 0 : W - COLUMN, y = H - MAP.height - 4 * ROW - 8, mapX = m.side === 'left' ? 0 : W - MAP.width, footX = m.side === 'left' ? MAP.width : x;
+    const boxes = [...top, text(3, 'when', x, y, COLUMN, tall(1), pxTruncate(m.when, COLUMN - 8 - SPARE), dim), text(4, 'step', x, y + ROW, COLUMN, tall(2), fit(m.step, COLUMN, 2), m.far ? dim : {}), text(5, 'then', x, y + 3 * ROW, COLUMN, tall(1), pxTruncate(m.then, COLUMN - 8 - SPARE), dim),
+      text(6, 'foot', footX, H - tall(4), COLUMN - MAP.width, tall(4), m.foot.split(/ {3,}/).map((t) => pxTruncate(t, COLUMN - MAP.width - 8)).join('\n'), dim)];
+    return { containerTotalNum: boxes.length + PARTS, textObject: boxes, imageObject: [...Array(PARTS)].map((_, i) => ({ containerID: 20 + i, containerName: `map${i}`, xPosition: mapX, yPosition: H - MAP.height + i * MAP.height / PARTS, width: MAP.width, height: MAP.height / PARTS })) };
+  }
   const w = W - MAP.width - 8, boxes = [...top, text(3, 'when', 0, H - 8 - 5 * ROW, w, tall(1), pxTruncate(m.when, w - 8 - SPARE), dim), text(4, 'step', 0, H - 8 - 4 * ROW, w, tall(2), fit(m.step, w, 2), m.far ? dim : {}), text(5, 'then', 0, H - 8 - 2 * ROW, w, tall(1), pxTruncate(m.then, w - 8 - SPARE), dim), text(6, 'foot', 0, H - tall(1), w, tall(1), pxTruncate(m.foot, w - 8), dim)];
   return { containerTotalNum: boxes.length + PARTS, textObject: boxes, imageObject: [...Array(PARTS)].map((_, i) => ({ containerID: 20 + i, containerName: `map${i}`, xPosition: W - MAP.width, yPosition: H - MAP.height + i * MAP.height / PARTS, width: MAP.width, height: MAP.height / PARTS })) };
 }

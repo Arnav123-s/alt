@@ -50,7 +50,7 @@ const told = (l) => `${l.who ? `[${l.who}] ` : ''}${l.fixed ?? l.text}`;
 export function createLive({
   makeEar, answerer, noter, fixer, demo, strong = null, plan = null, ready = () => '', memory = { load: async () => {}, find: () => [], me: () => '' },
   store = { keep() {}, publish() {}, finish() {}, forget() {}, labels: () => [] }, now = Date.now,
-  tickMs = 250, keepMs = 5000, noteMs = 120_000, fixMs = 6000, soundMs = 5000, endMs = 600_000, cueMs = 12_000, answerMs = 20_000, webMs = 45_000, retryMs = 15_000,
+  tickMs = 250, keepMs = 5000, noteMs = 120_000, fixMs = 6000, soundMs = 5000, endMs = 600_000, cueMs = 12_000, answerMs = 20_000, webMs = 45_000, retryMs = 15_000, slowMs = 8000, againMs = 2000, log = () => {},
 }) {
   let s = null, ticking = null;
   const agentsOf = (x) => (x.demo ? x.demoAgents : { answerer, noter, fixer, strong });
@@ -136,6 +136,7 @@ export function createLive({
     const upTo = x.lines.length;
     if (x.noting || upTo === x.noted) return x.noting;
     x.noting = (async () => {
+      await x.after; // the note of the talk before this one, in the same conversation
       x.noteAt = now();
       const input = `Before the title, write one extra first line: "label: " and which class or kind of talk this is, in 1 to 3 words, such as Biology or Team meeting. Use a label already used if it fits.\nLabels already used: ${store.labels().slice(0, 40).join(', ') || 'none'}\nFrom their calendar, probably this talk: ${memory.meeting?.(x.started) || 'nothing'}\nLabel so far: ${x.label || 'none'}\nNote so far:\n${x.note || '(empty)'}\n\nNew words: ${x.lines.slice(x.noted, upTo).map(told).join(' ')}`;
       try {
@@ -172,30 +173,36 @@ export function createLive({
     if (t - x.noteAt >= noteMs) write(x);
     if (t - x.fixAt >= fixMs) fix(x);
     // Paused, the microphone may be off: wait an hour, not ten minutes.
-    if (!x.demo && t - x.heardAt >= (x.paused ? 6 * endMs : endMs)) stop();
+    if (!x.demo && t - x.heardAt >= (x.paused ? 6 * endMs : endMs)) stop('no sound');
   }
-  async function stop() {
-    const x = s;
-    if (!x?.on) return;
+  // The talk that is ending, so the next one can start already and still keep its own note apart.
+  let ending = null;
+  function stop(why) { if (!s?.on) return ending; const mine = end(s, why).finally(() => { if (ending === mine) ending = null; }); ending = mine; return mine; }
+  async function end(x, why = 'you') {
     x.on = false; x.finishing = true;
     clearInterval(ticking);
+    log(`stopped (${why}) after ${Math.round((now() - x.started) / 60_000)} min, ${x.lines.length} lines, ${x.gaps} gaps, ${x.cards.length} cards`);
     save(x, 'keep');
     await x.ear?.finish();
     x.ear = null; x.partial = '';
     for (const e of x.ends) e.abort();
     save(x, 'keep');
+    // The next talk starts with an empty head: nothing of this one may turn up in its answers or note. The answers are over
+    // now; the note is still to be written, and may take minutes. A new talk does not wait for that.
+    const { noter: writer, ...others } = agentsOf(x), clear = (a) => { a?.forget?.()?.catch?.((e) => console.error('not cleared:', e.message)); };
+    Object.values(others).forEach(clear);
     // Thrown away on purpose: no note, and no AI use for one.
     for (let i = 0; !x.thrown && i < 2 && x.noted < x.lines.length; i++) { await x.noting; await write(x); }
     // Without a clean note the words are kept, and the next start tries the folder again.
     if (x.kept && x.lines.length) save(x, 'finish');
     x.finishing = false;
-    // The next talk starts with an empty head: nothing of this one may turn up in its answers or note.
-    for (const a of Object.values(agentsOf(x))) { a?.forget?.()?.catch?.((e) => console.error('not cleared:', e.message)); a?.rest?.(); }
+    clear(writer);
+    if (s === x || !s?.on) for (const a of Object.values(agentsOf(x))) a?.rest?.();
   }
 
   const view = () => s && {
     id: s.id, on: s.on, finishing: s.finishing, demo: s.demo, client: s.client, kept: s.kept, cues: s.cues, paused: s.paused, seconds: Math.round((now() - s.started) / 1000),
-    hearing: s.demo || now() - s.heardAt < soundMs, thinking: s.jobs.size > 0, strong: !!s.strongly, problem: s.earProblem || s.answerProblem || s.saveProblem || s.noteProblem,
+    hearing: s.demo || now() - s.heardAt < soundMs, thinking: s.jobs.size > 0, strong: !!s.strongly, problem: s.earProblem || s.answerProblem || s.saveProblem || s.noteProblem || (s.on && !s.warm && now() - s.started > slowMs ? 'Answers start in a moment.' : ''),
     lines: s.lines.slice(-6).map((l) => ({ n: l.n, text: l.fixed ?? l.text, who: l.who })), partial: s.paused ? '' : s.partial,
     cards: s.cards.slice(-30).map(({ at, ...c }) => ({ ...c, age: Math.round((now() - at) / 1000) })), note: s.note, label: s.label,
     order: s.order, hears: (s.on && s.call?.peek(s.partial)) ?? null,
@@ -210,12 +217,11 @@ export function createLive({
     view: () => ({ live: view(), setup: ready() }),
     start({ client, name, demo: isDemo = false, keep = true }) {
       if (!client) throw new Refuse(400, 'Missing screen name.');
-      if (s?.finishing) throw new Refuse(409, 'Still finishing the last note.');
       if (s?.on) throw new Refuse(409, 'Already listening.');
       if (!isDemo && ready()) throw new Refuse(409, ready());
       const t = now();
       s = {
-        id: new Date(t).toISOString().slice(0, 19).replaceAll(':', '-'), started: t, client: String(client), demo: !!isDemo, kept: keep !== false, cues: true, on: true, finishing: false, paused: false,
+        id: new Date(t).toISOString().slice(0, 19).replaceAll(':', '-'), started: t, after: ending, gaps: 0, client: String(client), demo: !!isDemo, kept: keep !== false, cues: true, on: true, finishing: false, paused: false,
         call: !isDemo && name ? createCaller({ name, now }) : null, order: null, orders: 0, stale: false, voice: { you: 0, them: 0 }, lines: [], next: 0, pending: [], partial: '', asked: false, cards: [], nextCard: 0, jobs: new Map(), ends: new Set(), warm: !!isDemo,
         note: '', label: '', noted: 0, noteAt: t, noting: null, fixedTo: 0, fixAt: t, fixing: false,
         earProblem: '', answerProblem: '', saveProblem: '', noteProblem: '', dirty: false, keptAt: t, heardAt: t, seq: -1, ear: null, demoAgents: isDemo ? demo() : null,
@@ -223,7 +229,12 @@ export function createLive({
       const x = s;
       if (!isDemo) {
         memory.load().catch((e) => console.error('notes not read:', e.message));
-        answerer.warm().then(() => { x.warm = true; look(x); });
+        log('started');
+        // It did not start (a full computer)? Then again, as long as the talk is on.
+        (async function wake() {
+          if (await answerer.warm() === false) { x.answerProblem = 'No answers right now. Subtitles still work.'; if (x.on) setTimeout(() => { if (x.on) wake(); }, againMs).unref?.(); return; }
+          x.warm = true; x.answerProblem = ''; log(`answers ready after ${((now() - t) / 1000).toFixed(1)} s`); look(x);
+        })();
         noter.warm(); fixer?.warm();
       }
       x.ear = openEar(x);
@@ -231,7 +242,7 @@ export function createLive({
       return this.view();
     },
     // A reloaded page carries on with the same session; the older page is told to stop.
-    attach({ client, name }) { running(); s.client = String(client); s.seq = -1; s.call = name && !s.demo ? createCaller({ name, now }) : null; return this.view(); },
+    attach({ client, name }) { running(); if (String(client) !== s.client) log('another page of the phone took over'); s.client = String(client); s.seq = -1; s.call = name && !s.demo ? createCaller({ name, now }) : null; return this.view(); },
     // Woken by accident: what you were saying are ordinary words after all.
     cancel({ client }) { mine(client); s.call?.cancel(s.partial); return this.view(); },
     audio({ client, seq, missed = 0, you = 0, them = 0 }, pcm) {
@@ -241,7 +252,7 @@ export function createLive({
       if (seq > s.seq) {
         const quiet = Math.max(missed, s.seq >= 0 || s.lines.length ? (now() - s.heardAt) / 1000 : 0);
         s.seq = seq; s.heardAt = now();
-        if (quiet >= 3 && !s.paused) s.lines.push({ n: s.next++, at: now(), text: `[gap ${Math.round(quiet)} s]` });
+        if (quiet >= 3 && !s.paused) { s.gaps++; log(`no sound for ${Math.round(quiet)} s`); } if (quiet >= 3 && !s.paused) s.lines.push({ n: s.next++, at: now(), text: `[gap ${Math.round(quiet)} s]` });
         if (!s.paused) { s.voice.you += you; s.voice.them += them; }
         // While paused it only waits for its name, so you can say "Hey Jarvis, go on". The rest is dropped.
         if (!s.paused || s.call) s.ear.send(pcm);

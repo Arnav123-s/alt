@@ -35,3 +35,5 @@ export function route(png) {
   for (let y = TOP + 1; y < END - 1; y++) for (let x = p.w - FROM + 1; x < p.w - 1; x++) { let all = !arrow(x, y); for (let j = -1; j < 2 && all; j++) for (let i = -1; i < 2 && all; i++) all = at(x + i, y + j) > WAY; solid += all; }
   return solid;
 }
+// How many dots glow below the top line between two columns: is a side really empty?
+export function lit(png, from, to) { const at = light(pixels(png)); let n = 0; for (let y = 40; y < END; y++) for (let x = from; x < to; x++) if (at(x, y) > 60) n++; return n; }

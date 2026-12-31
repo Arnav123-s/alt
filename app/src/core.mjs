@@ -2,21 +2,21 @@
 import { getTextWidth, measureTextWrap, pxTruncate } from '@evenrealities/pretext';
 
 import { browser, goesTo, source, WEB, webAct, webPage, webUpdate } from './browse.mjs';
-import { AVOID, LIST_MS, WAYS, ears, mapsAct, mapsPage, mapsUpdate } from './maps.mjs';
+import { AVOID, LIST_MS, SIDES, WAYS, ears, mapsAct, mapsPage, mapsUpdate } from './maps.mjs';
 import { PAGES, called as placeCalled, homely, isHome, label, named } from './saved.mjs';
 import { LOW } from './minimap.mjs';
 import { command, isQuestion, NAMES } from './say.mjs';
 
 // The text area inside each style's box: width in pixels, and how many lines fit.
 export const ROOM = { laptop: { width: 356, rows: 7 }, phone: { width: 568, rows: 3 }, full: { width: 568, rows: 7, spare: 0 }, approve: { width: 568, rows: 6 }, chat: { width: 556, rows: 5, spare: 0 }, said: { width: 440, rows: 5 }, now: { width: 328, rows: 5, spare: 0 }, nowTall: { width: 328, rows: 8, spare: 0 }, cue: { width: 216, rows: 5, spare: 0 }, cueTall: { width: 216, rows: 8, spare: 0 }, words: { width: 420, rows: 2 } };
-export const GRACE_MS = 700, ALLOW_MS = 1500, FRESH_S = 30, LOOK_MS = 20_000, DUE_MS = 5000;
+export const GRACE_MS = 700, HALT_MS = 3000, ALLOW_MS = 1500, FRESH_S = 30, LOOK_MS = 20_000, DUE_MS = 5000;
 
 export const start = (settings, now = 0) => ({
   layout: settings.layout === 'phone' ? 'phone' : 'laptop',
   devices: settings.devices, prompts: settings.prompts,
   device: settings.devices.some((d) => d.id === settings.device) ? settings.device : '', using: {}, // '' picks a computer by itself
   hey: settings.hey === true, dark: null, name: NAMES.includes(settings.name) ? settings.name : NAMES[0], awake: false, hears: null, due: null, wait: null, waits: 0,
-  subs: true, choice: settings.choice ?? {}, by: WAYS.includes(settings.by) ? settings.by : 'walk', avoid: AVOID.includes(settings.avoid) ? settings.avoid : 'nothing', places: named(settings.places), priv: settings.priv === true, bare: false, browse: settings.browse === true, plain: settings.plain === true, model: typeof settings.model === 'string' ? settings.model : undefined, miles: !!settings.miles, nav: null, here: null, hereAt: 0, hereOld: false, clock: '', battery: null, status: {}, data: {}, seen: {}, talk: null, stack: [{ name: 'home' }], note: '', since: now, revision: 0,
+  subs: true, choice: settings.choice ?? {}, by: WAYS.includes(settings.by) ? settings.by : 'walk', avoid: AVOID.includes(settings.avoid) ? settings.avoid : 'nothing', side: SIDES.includes(settings.side) ? settings.side : SIDES[0], places: named(settings.places), priv: settings.priv === true, bare: false, browse: settings.browse === true, plain: settings.plain === true, model: typeof settings.model === 'string' ? settings.model : undefined, miles: !!settings.miles, nav: null, here: null, hereAt: 0, hereOld: false, clock: '', battery: null, status: {}, data: {}, seen: {}, talk: null, stack: [{ name: 'home' }], note: '', since: now, revision: 0,
 });
 export const screen = (s) => s.stack[s.stack.length - 1];
 const deviceOf = (s, id) => s.devices.find((d) => d.id === id);
@@ -124,7 +124,8 @@ const seenAs = (s, at) => { const a = agentOf(s, at.device, at.agent); return a 
 // the answer on the left, and a bar at the bottom that says what a tap does.
 function chatPage(s, at) {
   const a = seenAs(s, at), where = deviceOf(s, at.device), talk = s.talk;
-  if (!s.status[at.device]?.online || !a) return { title: where.name, body: `${where.name} is off. Your message was not sent.`, chat: { asked: '', bar: 'Double tap to go back' } };
+  if (!s.status[at.device]) return { title: where.name, body: 'Connecting...', chat: { asked: '', bar: 'Double tap: Home' } }; // not looked yet
+  if (!s.status[at.device].online || !a) return { title: where.name, body: `${where.name} is off. Your message was not sent.`, chat: { asked: '', bar: 'Double tap to go back' } };
   if (a.sessions && a.session !== at.session) return { title: a.name, body: 'Opening the session...', chat: { asked: '', bar: 'Double tap for sessions' } };
   const state = a.approval ? (a.sessions ? `Wants to: ${a.approval.tool.toLowerCase()}` : `Wants to use ${a.approval.tool}.`) : a.waiting || a.error || (a.status === 'busy' ? (a.tool ? `Using ${a.tool}...` : 'Working...') : a.status === 'done' && !a.reply ? 'Finished without an answer.' : '');
   const reply = plain(a.reply);
@@ -135,7 +136,7 @@ function chatPage(s, at) {
   const asked = talk ? '' : a.asked;
   const voice = s.status[at.device].voice;
   const bar = talk ? { starting: 'Starting microphone...', listening: talk.hold ? 'Listening... lift your finger when done' : a.quick ? 'Listening... tap to send' : 'Listening... tap when you are done', checking: 'One moment...', ready: 'Tap to send. Double tap to cancel' }[talk.phase]
-    : a.approval ? 'Needs your OK. Tap to look' : a.waiting ? 'Waiting for you in T3 Code' : a.status === 'busy' ? `${a.name} is working` : voice ? `Double tap for ${a.sessions ? 'sessions' : 'messages'}` : a.quick ? (a.status === 'done' && a.reply ? `Tap: more${drawn && !drawing ? '. Swipe down: drawing' : all.length > 1 && !drawn ? '. Swipe: next page' : ''}` : a.models?.length > 1 && a.status === 'idle' ? 'Tap to talk. Swipe: other AI' : a.strong ? 'Tap to talk. It takes its time' : 'Tap to talk. Double tap: Home') : `Tap to talk to ${a.name}, or tap then hold`;
+    : a.approval ? 'Needs your OK. Tap to look' : a.waiting ? 'Waiting for you in T3 Code' : a.status === 'busy' ? (a.quick ? `${a.name} is working. Tap: stop` : `${a.name} is working`) : voice ? `Double tap for ${a.sessions ? 'sessions' : 'messages'}` : a.quick ? (a.status === 'done' && a.reply ? `Tap: more${drawn && !drawing ? '. Swipe down: drawing' : all.length > 1 && !drawn ? '. Swipe: next page' : ''}` : a.models?.length > 1 && a.status === 'idle' ? 'Tap to talk. Swipe: other AI' : a.strong ? 'Tap to talk. It takes its time' : 'Tap to talk. Double tap: Home') : `Tap to talk to ${a.name}, or tap then hold`;
   return { title: a.sessions ? `${pxTruncate(a.title, 210)}   ${MODES[a.mode] ?? 'mode unknown'}` : a.strong ? `${a.name}   ${usedShort(a.strong)}` : a.models ? mindTitle(s, a) : a.name, drawing, right: all.length > 1 ? `${page + 1}/${all.length}` : '', count: all.length,
     body: all[page].replace(/^\n+/, '') || (talk || asked ? '' : voice ? `Voice is off. ${voice}` : a.models ? `${mindOf(s, a).name}. ${mindOf(s, a).about}.\n${planUsed(a.usage)}` : ''), chat: { asked: asked.replace(/\s+/g, ' ').trim(), bar: s.due ? 'Tap: cancel' : bar, said: talk && (tail(talk.text, ROOM.said) || ' ') } };
 }
@@ -172,7 +173,7 @@ function openListen(s, d) {
   const known = s.data[`live:${d.id}`], l = known?.live, look = { do: 'live', device: d.id };
   const straight = (load) => ({ do: 'go', to: [{ name: 'live', device: d.id }, { name: 'liveview', device: d.id }], load });
   if (l?.on) return straight(look);
-  return known && !known.setup && !l?.finishing && s.status[d.id]?.online ? straight({ ...look, what: 'start' }) : { ...go('live', { device: d.id }), load: look };
+  return known && !known.setup && s.status[d.id]?.online ? straight({ ...look, what: 'start' }) : { ...go('live', { device: d.id }), load: look };
 }
 
 // The current screen as plain data: a title, a list to choose from, and text.
@@ -198,7 +199,7 @@ export function view(s) {
   // A row can say more about itself on the right side.
   const tell = page.items[pick]?.tell;
   const note = spoken(s) || s.note, menu = canHold(s) ? [...page.menu, { label: 'Say a command', act: { do: 'say' } }] : page.menu;
-  return { ...page, ...tell, menu, pick, header: page.map || (page.dark && note) ? note : page.dark ? page.title : [s.clock, note || page.title].filter(Boolean).join('   '),
+  return { ...page, ...(page.map && { map: { ...page.map, side: s.side } }), ...tell, menu, pick, header: page.map || (page.dark && note) ? note : page.dark ? page.title : [s.clock, note || page.title].filter(Boolean).join('   '),
     right: [n && at.name !== 'approve' ? `${n} approval${n > 1 ? 's' : ''}` : '', behind(s), page.right, s.battery === null || ((page.map || page.dark) && s.battery > LOW) ? '' : `${s.battery}%`].filter(Boolean).join('   ') };
 }
 const keyOf = (i) => i.key ?? i.label;
@@ -399,6 +400,7 @@ function tapChat(s, e) {
   if (s.talk?.phase === 'ready') return sendWords(s, to, s.talk.text, e.now);
   if (s.talk || !st?.online || !a || elsewhere(a, at)) return { state: s, effect: null };
   if (a.approval) return { state: { ...next, revision: s.revision + 1, stack: [...s.stack, approveScreen(deviceOf(s, at.device), a)] }, effect: null };
+  if (a.quick && a.status === 'busy' && e.now - s.since >= HALT_MS) return { state: next, effect: { do: 'chat', what: 'halt', device: at.device, agent: at.agent } };
   if (a.status === 'busy' || st.voice) return { state: s, effect: null };
   if (a.quick && a.status === 'done' && a.reply) return { state: { ...next, revision: s.revision + 1, stack: [...s.stack, { name: 'askdo', device: at.device, agent: at.agent }] }, effect: null };
   return speak(s, next, to);
@@ -552,6 +554,7 @@ export function update(s, e) {
   if (maps) return maps;
   const web = webUpdate(s, e, { at: screen(s), moved, split: (text) => pages(text, ROOM.full) });
   if (web) return web;
+  if (e.type === 'reopen') return moved({ stack: e.stack });
   if (e.type === 'resume') return moved({ stack: [{ name: 'home' }, { name: 'live', device: e.device }, { name: 'liveview', device: e.device }] });
   if (e.type === 'swipe' && screen(s).name === 'liveview') {
     const at = screen(s), l = s.data[`live:${at.device}`]?.live;

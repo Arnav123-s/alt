@@ -14,7 +14,7 @@ export function hermesCommand(local = process.env.LOCALAPPDATA ?? '') {
 const plainKill = (p) => { if (p.exitCode === null) { if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(p.pid), '/T', '/F'], { windowsHide: true }); else p.kill(); } };
 
 export function createHermes({
-  profile, cwd, model = '', effort = '', conversations = 1, quick = 0, toldMs = 200, freshAfter = 20, hedgeMs = 0, warmUp = '', restMs = 10 * 60_000, onPermission,
+  profile, cwd, model = '', effort = '', conversations = 1, quick = 0, toldMs = 200, freshAfter = 20, hedgeMs = 0, warmUp = '', restMs = 10 * 60_000, startMs = 150_000, hungMs = 40_000, cancelMs = 5000, log = () => {}, onPermission,
   run = () => spawn(hermesCommand(), ['-p', profile, 'acp'], { cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }),
   // Our conversations are only a tool: remove exactly the ones made in our own folder.
   remove = (id) => new Promise((r) => execFile(hermesCommand(), ['-p', profile, 'sessions', 'delete', '--yes', id], { windowsHide: true, timeout: 60_000 }, () => r())),
@@ -29,7 +29,7 @@ export function createHermes({
     mkdirSync(cwd, { recursive: true });
     const p = run(), waits = new Map(), hears = new Map();
     let id = 0, buffer = '';
-    const me = { p, talks: [], old: [], gone: false };
+    const me = { p, talks: [], old: [], gone: false, last: 0 }; // last: when it said anything at all
     const write = (o) => { if (!me.gone) p.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...o })}\n`); };
     me.call = (method, params) => new Promise((yes, no) => { if (me.gone) return no(fail('Hermes stopped.')); waits.set(++id, { yes, no }); write({ id, method, params }); });
     me.tell = (method, params) => write({ method, params });
@@ -44,6 +44,7 @@ export function createHermes({
     p.on('error', over); p.on('exit', over); p.stdin.on('error', () => {});
     p.stdout.setEncoding('utf8');
     p.stdout.on('data', (d) => {
+      me.last = Date.now();
       buffer += d;
       for (let i; (i = buffer.indexOf('\n')) >= 0;) {
         const line = buffer.slice(0, i);
@@ -61,15 +62,22 @@ export function createHermes({
       const pick = onPermission ? await onPermission(m.params).catch(() => null) : null;
       write({ id: m.id, result: { outcome: pick ? { outcome: 'selected', optionId: pick } : { outcome: 'cancelled' } } });
     }
-    me.open = async () => {
-      const { sessionId } = await me.call('session/new', { cwd, mcpServers: [] });
-      // Another model for this agent only. If it cannot be had, say so: never answer with a different one unnoticed.
-      if (model) await me.call('session/set_model', { sessionId, modelId: model });
-      if (effort) await me.call('session/set_config_option', { sessionId, configId: 'reasoning_effort', value: effort });
+    // again: Hermes was awake before. Then silence on so small a question means it is frozen (a laptop that slept): end it,
+    // and the next question starts a fresh one. Slow is not frozen: as long as anything arrives, it lives.
+    me.open = async (again) => {
+      const from = Date.now(), look = again && setInterval(() => { if (Date.now() - Math.max(from, me.last) > hungMs) { clearInterval(look); log('frozen, ended'); plainKill(p); } }, hungMs / 8);
+      let sessionId; try { sessionId = await fresh(); } finally { clearInterval(look); }
       const t = { id: sessionId, busy: false, used: 0 };
       if (warmUp) await turn(me, t, warmUp, {}).catch(() => {});
       t.used = 0;
       return t;
+    };
+    const fresh = async () => {
+      const { sessionId } = await me.call('session/new', { cwd, mcpServers: [] });
+      // Another model for this agent only. If it cannot be had, say so: never answer with a different one unnoticed.
+      if (model) await me.call('session/set_model', { sessionId, modelId: model });
+      if (effort) await me.call('session/set_config_option', { sessionId, configId: 'reasoning_effort', value: effort });
+      return sessionId;
     };
     return me;
   }
@@ -89,7 +97,8 @@ export function createHermes({
         new Promise((_, no) => {
           // A stuck conversation may stay stuck: a new one takes its place at once.
           timer = setTimeout(() => { stop(); t.used = Math.max(t.used, freshAfter); renew(l, t); no(fail('Hermes took too long.')); }, ms);
-          quit = () => { stop(); no(fail('Not needed any more.')); };
+          // Told to stop, but it does not: the same.
+          quit = () => { stop(); setTimeout(() => { if (!over) { t.used = Math.max(t.used, freshAfter); renew(l, t); } }, cancelMs).unref?.(); no(fail('Not needed any more.')); };
           signal?.addEventListener('abort', quit, { once: true });
           if (signal?.aborted) quit();
         }),
@@ -100,23 +109,29 @@ export function createHermes({
   function renew(l, t) {
     if (l.gone || closed || t.used < freshAfter || t.renewing) return;
     t.renewing = true;
-    l.open().then((n) => { const i = l.talks.indexOf(t); if (i >= 0) l.talks[i] = n; l.old.push(t.id); }, () => { t.renewing = false; });
+    l.open(true).then((n) => { const i = l.talks.indexOf(t); if (i >= 0) l.talks[i] = n; l.old.push(t.id); }, () => { t.renewing = false; });
   }
   function ready() {
     if (closed) return Promise.reject(fail('Closed.'));
     clearTimeout(resting);
     if (link && !link.gone && link.talks.length) return Promise.resolve(link);
     starting ??= (async () => {
-      const l = connect();
+      const l = connect(), from = Date.now();
+      let timer;
       link = l;
-      try {
+      const open = async () => {
         await l.call('initialize', { protocolVersion: 1, clientCapabilities: {} });
         // Ready as soon as one is open; the others follow.
         const all = Array.from({ length: conversations }, () => l.open().then((t) => { l.talks.push(t); return t; }));
         all.forEach((x) => x.catch(() => {}));
         await Promise.any(all);
+      };
+      try {
+        // A start can hang on a full computer. Everyone waits for the same one, so without an end nothing would ever be answered again.
+        await Promise.race([open(), new Promise((_, no) => { timer = setTimeout(() => no(fail('Hermes took too long to start.')), startMs); })]);
+        log(`awake after ${((Date.now() - from) / 1000).toFixed(1)} s`);
         return l;
-      } catch (e) { plainKill(l.p); throw e instanceof AggregateError ? e.errors[0] : e; }
+      } catch (e) { if (link === l) link = null; plainKill(l.p); log(`did not start (${((Date.now() - from) / 1000).toFixed(1)} s)`); throw e instanceof AggregateError ? e.errors[0] : e; } finally { clearTimeout(timer); }
     })().finally(() => { starting = null; });
     return starting;
   }
@@ -132,7 +147,7 @@ export function createHermes({
     await tidy();
   }
   return {
-    warm: () => ready().then(() => {}, () => {}),
+    warm: () => ready().then(() => true, () => false),
     // Not running counts as free: the next question starts it.
     free: () => !link || !!free(),
     // Really answering something. Still starting does not count: a question then waits for it.
@@ -140,8 +155,9 @@ export function createHermes({
     // Null means every conversation is busy. A slow start is asked again in a free one; the first to finish wins.
     // `wait`: how long to wait for one that is just finishing. Listen does not wait: people are talking.
     async ask(text, { onText, onTool, signal, ms, wait = 0 } = {}) {
-      const l = await ready();
-      await l.swap; // never into a conversation that is being thrown away
+      let away;
+      const l = await Promise.race([ready().then(async (x) => { await x.swap; return x; }), // never into a conversation that is being thrown away
+        new Promise((_, no) => { away = () => no(fail('Not needed any more.')); if (signal?.aborted) away(); else signal?.addEventListener('abort', away, { once: true }); })]).finally(() => signal?.removeEventListener('abort', away));
       let first = free();
       for (const until = Date.now() + wait; !first && !l.gone && !signal?.aborted && Date.now() < until; first = free()) await new Promise((r) => setTimeout(r, 50));
       if (!first) return null;
@@ -174,7 +190,8 @@ export function createHermes({
       for (const t of l.talks.filter((x) => x.used)) { t.used = Math.max(t.used, freshAfter); if (!t.busy) renew(l, t); }
       l.swap = (async () => { for (const until = Date.now() + 20_000; !l.gone && l.talks.some((t) => t.used) && Date.now() < until;) await new Promise((r) => setTimeout(r, 50)); })();
       await l.swap;
-      for (const id of l.old.splice(0)) await remove(id);
+      // Each removal starts a program of several seconds, so an answer goes first.
+      for (const id of l.old.splice(0)) { for (const until = Date.now() + 60_000; !l.gone && l.talks.some((t) => t.busy) && Date.now() < until;) await new Promise((r) => setTimeout(r, 100)); await remove(id); }
     },
     rest() { clearTimeout(resting); resting = setTimeout(shut, restMs); resting.unref?.(); },
     async close() { closed = true; clearTimeout(resting); await shut(); },

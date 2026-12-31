@@ -14,7 +14,7 @@ const usage = (hours, week = 0, month = 0) => JSON.stringify({ windows: [['Rolli
 function folder(t) { const d = mkdtempSync(join(tmpdir(), 'g2-ask-')); t.after(() => rmSync(d, { recursive: true, force: true })); return d; }
 function rig(t, { perDay = 3, use = () => usage(1), ...more } = {}) {
   const dir = folder(t), vault = join(dir, 'vault'), x = { dir, vault, asked: [], forgot: 0, reply: says('Fine.') }; mkdirSync(vault);
-  const hermes = { warm: async () => {}, rest() {}, close: async () => {}, forget: async () => { x.forgot++; }, ask: async (q, o) => { x.asked.push(q); await new Promise((r) => setTimeout(r, 5)); if (x.reply instanceof Error) throw x.reply; if (x.reply === null) return null; o.onTool?.(); o.onText(x.reply); return x.reply; } };
+  const hermes = { warm: async () => {}, rest() {}, close: async () => {}, forget: async () => { x.forgot++; }, ask: async (q, o) => { x.asked.push(q); await new Promise((r) => setTimeout(r, 5)); if (x.reply instanceof Error) throw x.reply; if (x.reply === null) return null; const said = typeof x.reply === 'function' ? x.reply(q) : x.reply; o.onTool?.(); o.onText(said); return said; } };
   x.plan = createPlan({ file: join(dir, 'strong.json'), perDay, read: async () => use() });
   const both = { hermes, store: createStore({ local: join(dir, 'local'), vault }), memory: createMemory({ vault }) };
   x.quick = createAsk({ ...both, ...more }); x.strong = createAsk({ ...both, id: 'strong', name: 'Ask strong', plan: x.plan, ...more });
@@ -83,6 +83,7 @@ test('the laptop program: both chats, save, delete and the drawing, only with th
   assert.equal((await call('/api/chat/save', { agent: 'strong' })).status, 200); assert.equal((await call('/api/chat/delete', { agent: 'constructor' })).status, 404); assert.equal((await call('/api/chat/delete', { agent: 'strong', deviceId: 'other' })).status, 409);
   await call('/api/chat/delete', { agent: 'strong' }); assert.deepEqual(x.strong.thread(), []); assert.equal(x.quick.thread().length, 1, 'the other chat stays');
   assert.equal((await call('/api/battery', { mode: 'hey', minutes: 15, from: 82, to: 80 })).status, 200);
+  assert.equal((await call('/api/chat/halt', { agent: 'ask' })).status, 200); assert.equal((await call('/api/chat/halt', { agent: 'ask' }, 'bad')).status, 401); assert.equal((await call('/api/page', { at: 'something else' })).status, 200);
 });
 // The one that browses: a pretend AI that says these things in turn, and a pretend reader of pages.
 function browsing(says, open, more = {}) {
@@ -144,4 +145,17 @@ test('one chat, several AIs: when the strong one is used up it says so, the chat
 test('steps of a proof up to 700 letters arrive whole, from the everyday AI too', async (t) => {
   const steps = Array.from({ length: 20 }, (_, i) => `Step ${i}: ||f_n - f||_2^2 -> 0 by weak limit ${i}`).join('\n').slice(0, 700), x = several(t, { reply: () => says('True.', steps) }); assert.ok(steps.length > 650);
   assert.equal((await x.say(x.one, 'Prove it')).reply, `True.\n\n${steps.trimEnd()}`);
+});
+test('you can stop a question that takes too long: the chat stays, nothing comes in late, and the next one goes out', async (t) => {
+  const x = rig(t); await x.say(x.quick, 'First'); x.reply = says('Late.'); await x.quick.send('Second'); assert.equal(x.quick.state().status, 'busy'); x.quick.halt(); assert.equal(x.quick.state().status, 'done'); assert.match(x.quick.state().error, /Stopped/);
+  await new Promise((r) => setTimeout(r, 30)); assert.equal(x.quick.state().reply, ''); assert.deepEqual(x.quick.thread().map((y) => y.asked), ['First']); x.reply = says('Here.'); assert.equal((await x.say(x.quick, 'Third')).reply, 'Here.'); x.quick.halt(); assert.equal(x.quick.state().reply, 'Here.', 'nothing to stop: nothing changes');
+});
+test('notes that cannot be read right now do not hold up the question', async (t) => {
+  const x = rig(t, { memory: { load: () => new Promise(() => {}), find: () => [], me: () => '' }, notesMs: 30 }); assert.equal(await Promise.race([x.say(x.quick, 'Hello').then((s) => s.reply), new Promise((r) => setTimeout(r, 2000, 'stuck'))]), 'Fine.');
+});
+test('"none" is for talks it only overhears: in Ask it is asked once more, and the bare word is never shown as an answer', async (t) => {
+  const x = rig(t); x.reply = (q) => (/overheard/.test(q) ? says('Room 214.') : 'none'); await x.quick.send('Which room is the quiz in?'); for (let i = 0; i < 200 && x.quick.state().status === 'busy'; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.match(x.quick.state().reply, /Room 214/); assert.equal(x.asked.length, 2); assert.match(x.asked[1], /Which room is the quiz in\?$/);
+  x.reply = () => 'None.'; await x.quick.send('And when?'); for (let i = 0; i < 200 && x.quick.state().status === 'busy'; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(x.quick.state().reply, ''); assert.match(x.quick.state().error, /No answer came/); assert.equal(x.asked.length, 4, 'only once more');
 });

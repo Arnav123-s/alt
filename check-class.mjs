@@ -22,11 +22,13 @@ try {
   for (let i = 0; ; i++) { try { await call('/api/live'); break; } catch (e) { if (i > 60) throw e; await wait(250); } }
   const to = { deviceId: 'laptop', client: 'check' };
   await call('/api/live/start', to);
+  let woke = 0;
   const began = Date.now(), seen = new Map(), lines = new Map(), problems = new Set(), delays = [];
   let v, slowest = 0;
   const at = () => (Date.now() - began) / 1000, look = (x) => {
     v = x.live;
-    if (v.problem) problems.add(`${v.problem} (${at().toFixed(0)} s)`);
+    if (/start in a moment/.test(v.problem)) woke = at(); // not a fault: the lens says that the agent is still waking up
+    else if (v.problem) problems.add(`${v.problem} (${at().toFixed(0)} s)`);
     for (const l of v.lines) if (!lines.has(l.n)) lines.set(l.n, l.text); else lines.set(l.n, l.text);
     for (const c of v.cards) { const s = seen.get(c.n) ?? { first: at() }; seen.set(c.n, { ...s, ...c, ...(c.done && !s.full && { full: at() }) }); }
     const now = words(`${v.lines.slice(-2).map((l) => l.text).join(' ')} ${v.partial}`);
@@ -49,6 +51,7 @@ try {
   say(pct <= 15, `${pct}% of ${r.length} words wrong`);
   say(d.length > 3 && d[d.length >> 1] < 1.5, `last word of a line on screen ${d[d.length >> 1]?.toFixed(2)} s after it was said (middle of ${d.length}), slowest reply to a piece of sound ${slowest} ms`);
   say(seen.size > 0, `${seen.size} cards`);
+  say(woke < 45, `answers could start after ${woke ? `${woke.toFixed(0)} s` : 'less than 8 s'}`);
   say(!problems.size, `problems on the lens: ${[...problems].join('; ') || 'none'}`);
   say(v.note.length > 200, `note of ${v.note.length} letters, finished ${((Date.now() - stopped) / 1000).toFixed(1)} s after stop`);
   const files = readdirSync(vault, { recursive: true }).filter((f) => String(f).endsWith('.md'));

@@ -3,7 +3,7 @@
 import { apart, cameraAhead, distance, follow, lasting, legRoute, limitAt, lost, prepare, speed } from './nav.mjs';
 import { isHome, PAGES, savedDo, savedPage, savedRows } from './saved.mjs';
 
-export const WAYS = ['walk', 'bike', 'drive', 'transit'], AVOID = ['nothing', 'tolls', 'highways'];
+export const WAYS = ['walk', 'bike', 'drive', 'transit'], AVOID = ['nothing', 'tolls', 'highways'], SIDES = ['both sides', 'left', 'right'];
 const ARROWS = { left: '\u2190', right: '\u2192', 'slight-left': '\u2196', 'slight-right': '\u2197', back: '\u2193', there: '\u25cf', straight: '\u2191', round: '\u2191' };
 const KINDS = ['Coffee', 'Food', 'Fast food', 'Groceries', 'Pharmacy', 'Toilets', 'Gas station', 'Charging', 'Parking', 'Cash machine', 'Hospital'];
 export const ZOOMS = [0.5, 0.9, 1.8, 3.6, 8], AGAIN_MS = 15_000, LIST_MS = 15_000;
@@ -58,7 +58,8 @@ export function mapsPage(s, at, base) {
   if (at.name === 'mapdo') return { ...base, title: nav.to.name, items: nav.done ? [{ label: 'Done', act: { do: 'unroute', device }, tell: { about: 'You are there' } }] : [
     { label: 'Go on', act: { do: 'return' }, tell: { about: 'Still guiding you', body: 'The map comes back by itself.' } }, { label: 'Stop the route', act: { do: 'unroute', device }, tell: { about: 'Ends the directions', body: nav.to.name } },
     ...(nav.route ? [{ label: 'Next turns', act: { do: 'turns' }, tell: { about: nav.trip ? 'The parts of the trip' : 'The next four', body: 'As a list.' } }] : []), ...(nav.others?.length ? [{ label: 'Another way', act: { do: 'other', device }, tell: { about: 'Same place, other roads', body: '' } }] : []),
-    { label: 'Another place', act: { do: 'elsewhere', device }, tell: { about: 'Search on the way', body: 'The directions go on until you pick a new place.' } }] };
+    { label: 'Another place', act: { do: 'elsewhere', device }, tell: { about: 'Search on the way', body: 'The directions go on until you pick a new place.' } },
+    { label: `Map: ${s.side}`, key: 'side', act: { do: 'side' }, tell: { about: 'Tap to change', body: 'Both sides, only left or only right.' } }] };
   const title = nav.to.name, f = nav.at, route = nav.route, trip = nav.trip;
   const menu = [{ label: 'Stop the route', act: { do: 'unroute', device } },
     ...(trip ? [{ label: 'Newer times', act: { do: 'route', device, to: nav.to, by: 'transit' } }] : nav.demo ? [] : [{ label: 'Find the way again', act: { do: 'route', device, to: nav.to, by: nav.by } }]),
@@ -160,6 +161,7 @@ export function mapsAct(s, a, e, { at, moved }) {
   if (a.do === 'by') { const by = next(WAYS, s.by); return { ...moved({ by }), effect: { do: 'save', by } }; }
   if (a.do === 'priv') { const priv = !s.priv; return { ...moved({ priv, bare: false }), effect: { do: 'save', priv } }; }
   const kept = savedDo(s, a, { at, moved }); if (kept) return kept;
+  if (a.do === 'side') { const side = next(SIDES, s.side); return { ...moved({ side, stack: s.stack.slice(0, -1) }), effect: { do: 'save', side } }; }
   if (a.do === 'avoid') { const avoid = next(AVOID, s.avoid); return { ...moved({ avoid }), effect: { do: 'save', avoid } }; }
   if (a.do === 'unroute') return { ...moved({ nav: null, stack: [{ name: 'home', key: 'Maps' }] }), effect: { do: 'arrived', stop: true } };
   if (a.do === 'turns') return moved({ stack: [...s.stack.slice(0, -2), { ...s.stack.at(-2), steps: true }] });

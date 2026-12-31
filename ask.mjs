@@ -23,6 +23,8 @@ const ROOM = 'MORE may be up to 700 letters, each step on its own line.';
 // notes in it. So they send the one that browses, which knows nothing of you, and only once, before any page was read.
 export const SEND = `You also have a helper that can open and read as many web pages as it needs. A search result is not the page and may be old. So for news, prices, opening hours, results, anything about today, or when they ask you to look at a site, do not answer from search results: reply with nothing but this one line: BROWSE: the full question
 You then get what it found. Write the question so it can be understood alone, and never put anything from their notes in it.`;
+// The same agent sits in on talks, where "none" means: nothing to add. Here someone waits for an answer.
+const nothing = (said) => /^\W*none\W*$/i.test(said ?? '');
 const sends = (said) => /^[\s*>-]*BROWSE:\s*(.{4,400})$/im.exec(said ?? '')?.[1].trim() ?? '';
 // A piece of five words from the notes that you did not say yourself.
 const five = (t) => { const w = t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []; return w.slice(4).map((_, i) => w.slice(i, i + 5).join(' ')); };
@@ -40,7 +42,7 @@ export function readDrawing(said) {
 
 // models: the AIs you can choose from in one chat, [{ id, name, about, hermes, ms, plan, strong }], the everyday one first. Whichever you
 // pick gets what was said before, so you can change in the middle. usage: only for showing how much of your plan is used.
-export function createAsk({ id = 'ask', name = 'Ask', hermes, plan = null, models = null, usage = plan, store = null, memory = { load: async () => {}, find: () => [], me: () => '' }, ready = () => '', near = () => null, open = null, prepare = () => {}, helper = null, rounds = 8, pageMs = 25_000, callMs = 0, keepLast = 6, reloadMs = 300_000, ms = 90_000, now = Date.now }) {
+export function createAsk({ id = 'ask', name = 'Ask', hermes, plan = null, models = null, usage = plan, store = null, memory = { load: async () => {}, find: () => [], me: () => '' }, ready = () => '', near = () => null, open = null, prepare = () => {}, helper = null, rounds = 8, pageMs = 25_000, callMs = 0, keepLast = 6, reloadMs = 300_000, notesMs = 4000, ms = 90_000, log = () => {}, now = Date.now }) {
   const browse = !!open; // it reads pages by strangers, so it gets nothing of yours but the question
   const blank = { status: 'idle', asked: '', reply: '', error: '', tool: '' };
   const minds = models ?? [{ id, name, hermes, plan, ms }], mindOf = (which) => minds.find((m) => m.id === which) ?? minds[0], first = minds[0];
@@ -70,7 +72,10 @@ export function createAsk({ id = 'ask', name = 'Ask', hermes, plan = null, model
   // Ask: answers by itself, or sends the one that browses and answers from what that found.
   async function withHelper(input, text, notes, how, tool) {
     const wants = (x) => (x && !readCard(x) ? sends(x) : ''), last = async (x) => { const a = await x; return wants(a) ? null : a; }; // asking for help twice is no answer
-    const go = (x) => how.mind.hermes.ask(x, { ...how, ms: how.mind.ms ?? ms, wait: 10_000 }), said = await go(input), q = wants(said);
+    const go = (x) => how.mind.hermes.ask(x, { ...how, ms: how.mind.ms ?? ms, wait: 10_000 }); let said = await go(input);
+    if (nothing(said)) said = await go(`They ask you this directly, it is not something overheard, so "none" is no answer. Answer it, starting with KIND; if you cannot know it, say so.\n${input}`);
+    if (nothing(said)) return null;
+    const q = wants(said);
     if (!q) return said;
     if (!helper?.free()) return last(go(`The helper is not there now. Answer from what you know and can search, starting with KIND, and say what you could not check.\nLatest words: ${text}`));
     tool('the web');
@@ -85,7 +90,7 @@ export function createAsk({ id = 'ask', name = 'Ask', hermes, plan = null, model
   return {
     state: () => ({ id, name, chat: true, quick: true, ready: !ready(), how: ready(), approval: null, ...view, drawing: view.status === 'done' && last()?.drawing ? last().at : 0, saved: !!chat?.saved && chat.saved === chat.turns.length, canSave: !!store?.ready(), ...(plan && !ready() && { strong: plan.view() }),
       ...(models && !ready() && { by: by.id, usage: usage?.view() ?? null, models: minds.map((m) => ({ id: m.id, name: m.name, about: m.about ?? '', ...(m.plan && { strong: true }) })) }) }),
-    warm: (which) => { if (ready()) return; usage?.look(); prepare(); const h = mindOf(which).hermes; h.warm().then(() => h.rest()); },
+    warm: (which) => { if (ready()) return; prepare(); const h = mindOf(which).hermes; h.warm().then(() => { h.rest(); usage?.look(); }); }, // one at a time: both start Hermes,
     // For Ask: reads pages for one question and tells what it found, without touching the chat on the lens.
     free: () => !ready() && !!open,
     async look(question, { signal, tool = () => {} }) { prepare(); try { return show(await answer(`${LEAD}\n${BROWSE}\n${OPEN}\nLatest words: ${question}`, question, { signal, mind: first }, tool) ?? '', true); } finally { hermes.forget?.(); hermes.rest(); } },
@@ -105,20 +110,22 @@ export function createAsk({ id = 'ask', name = 'Ask', hermes, plan = null, model
       try { await plan?.known(); if (mine !== turn) return; giveBack = plan?.take(); } catch (e) { if (mine === turn) { view = was; by = wasBy; } throw e; }
       if (before.length) chat = null;
       const check = before.length || (better && chat), past = (before.length ? before : chat?.turns ?? []).slice(-keepLast), at = now();
-      if (!browse && now() - readAt > reloadMs) { readAt = now(); await memory.load().catch((e) => console.error('notes not read:', e.message)); }
+      if (!browse && now() - readAt > reloadMs) { readAt = now(); await Promise.race([memory.load().catch((e) => console.error('notes not read:', e.message)), new Promise((r) => setTimeout(r, notesMs))]); if (mine !== turn) return; }
       const notes = browse ? [] : memory.find(text), me = browse ? '' : memory.me();
       const input = [LEAD, browse ? `${BROWSE}\n${OPEN}` : WEB, !browse && LEVEL, !browse && !plan && ROOM, helper && SEND, plan && STRONG, me && `How they like help:\n${me}`,
         notes.length && `From their own notes and saved chats, picked by matching words, so they can be about something else. Use one only if it is about the latest words; otherwise leave it out and do not mention it (name the note in SOURCE if you use one):\n${notes.join('\n')}`, past.length && `Said before:\n${past.map((p) => `They asked: ${p.asked}\nYou answered: ${p.reply}`).join('\n')}`,
         check && 'The last answer came from a quicker helper and may be wrong or thin. Check it, and give a better one.', `Latest words: ${text}`].filter(Boolean).join('\n');
       const tool = (name) => { if (mine === turn && !view.reply) view = { ...view, tool: name }; };
+      let spoke = 0; const took = (t) => `${((t - at) / 1000).toFixed(1)} s`;
       const work = browse ? answer : (q, t, how, x) => withHelper(q, t, `${notes.join('\n')}\n${me}`, how, x);
-      work(input, text, { mind, signal: stop.signal, onTool: () => tool('the web'), onText: (said) => { if (mine === turn) view = { ...view, reply: show(said, false) }; } }, tool).then((said) => {
+      work(input, text, { mind, signal: stop.signal, onTool: () => tool('the web'), onText: (said) => { if (!spoke) spoke = now(); if (mine === turn) view = { ...view, reply: show(said, false) }; } }, tool).then((said) => {
         const reply = said === null ? '' : show(said, true);
+        log(`${mind.id}: ${reply ? `first words after ${took(spoke || now())}, done after ${took(now())}` : `no answer after ${took(now())}`}`);
         if (!reply) giveBack?.();
         if (mine !== turn) return;
         view = { ...view, status: 'done', tool: '', reply, error: reply ? '' : 'No answer came. Try again.' };
         if (reply) { chat ??= { started: at, turns: [], saved: 0 }; chat.turns.push({ asked: text, reply, at, by: mind.name, drawing: plan ? readDrawing(said) : '' }); }
-      }, (e) => { giveBack?.(); if (mine === turn) view = { ...view, status: 'done', tool: '', error: /too long/.test(e.message) ? 'It took too long. Try again.' : 'Hermes did not answer. Try again.' }; console.error(`${id} failed:`, e.message); }).finally(() => { if (browse) mind.hermes.forget?.(); mind.hermes.rest(); plan ? plan.look(true) : usage?.look(); }); // pages are long: the next question starts without them
+      }, (e) => { giveBack?.(); log(`${mind.id}: failed after ${took(now())}`); if (mine === turn) view = { ...view, status: 'done', tool: '', error: /too long/.test(e.message) ? 'It took too long. Try again.' : 'Hermes did not answer. Try again.' }; console.error(`${id} failed:`, e.message); }).finally(() => { if (browse) mind.hermes.forget?.(); mind.hermes.rest(); plan ? plan.look(true) : usage?.look(); }); // pages are long: the next question starts without them
     },
     // Saved chats go to your Obsidian folder, where both agents can find them again.
     async save() {
@@ -139,6 +146,8 @@ export function createAsk({ id = 'ask', name = 'Ask', hermes, plan = null, model
       const line = (said ?? '').split('\n').map((l) => l.replace(/^[\s*-]*(?:TEXT:)?[\s*]*/i, '').replace(/[\s*]+$/, '')).find((l) => l && !/PLACE/.test(l) && command(l));
       return { say: line ?? '' };
     },
+    // You do not want to wait any longer. What was said before stays.
+    halt() { if (view.status !== 'busy') return; turn++; end?.abort(); view = { ...view, status: 'done', tool: '', reply: '', error: 'Stopped. Tap to ask again.' }; },
     // Gone here and in Hermes, which keeps its own copy of what was said.
     fresh() { turn++; end?.abort(); view = blank; if (chat) for (const m of minds) if (m === first || chat.turns.some((x) => x.by === m.name)) m.hermes.forget?.(); chat = null; },
     close: () => Promise.all(minds.map((m) => m.hermes.close())),

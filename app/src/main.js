@@ -10,6 +10,7 @@ import { createMaps } from './mapsource.mjs'; import { browser, createWeb } from
 import { hidden } from './place.mjs';
 import { byPrivate, cornered } from './private.mjs';
 import { createSender } from './sound.mjs';
+import { createSteady, deaf, placeAgain, placeNow } from './steady.mjs';
 import settings from '../settings.json';
 
 const KEY = 'g2hub';
@@ -268,7 +269,8 @@ const times = {};
 const quickest = (id, ms) => { times[id] = [...(times[id] ?? []).slice(-7), Math.round(ms)]; return Math.min(...times[id]); };
 // Every second while something can change under your eyes; otherwise every 5 seconds, so the phone can rest in between.
 const BUSY = ['chat', 'chatmenu', 'sessions', 'newchat', 'approvals', 'approve', 'tools', 'code'], SLOW_MS = 5000;
-let polled = 0;
+let polled = 0, told = false;
+const steady = createSteady();
 const eager = () => BUSY.includes(screen(state).name) || Date.now() - touched < 10_000 || (mic && Date.now() - mic.reached > 2000) || state.devices.some((d) => state.status[d.id]?.agents?.some((a) => a.status === 'busy' || a.approval));
 async function poll() {
   if (polling) return;
@@ -278,7 +280,9 @@ async function poll() {
     const asked = performance.now();
     try { const j = await call(d, '/api/state'); if (j.deviceId === d.id) able[d.id] = { first: j.can?.private ?? 0, at: Date.now() };
       if (j.deviceId === d.id) value = { online: true, ...j, ms: quickest(d.id, performance.now() - asked) }; } catch { /* shown as off */ }
-    state = update(state, { type: 'status', device: d.id, value }).state;
+    state = update(state, { type: 'status', device: d.id, value: steady(d.id, value, state.status[d.id]) }).state;
+    // The computer writes down that the page was opened, so a page that keeps being closed can be found.
+    if (value.online && !told) { told = true; const at = screen(state).name; call(d, '/api/page', { deviceId: d.id, at: at === 'chat' ? 'ask' : at === 'map' ? 'map' : /^live/.test(at) ? 'listen' : '' }).catch(() => {}); }
     render();
   }));
   polling = false;
@@ -327,15 +331,21 @@ async function micAgain() {
 }
 // This page lost the talk to another copy. Take it back when that copy is gone (no sound arrives), or when the phone
 // says this page is in front again. Never otherwise, or two copies would keep stealing it from each other.
-let lost = null, joining = false;
+let lost = null, joining = false, joinAt = 0, healAt = 0, untouched = true; // joinAt, healAt: not before then, so a microphone that will not start is not hammered
+// The talk is on and hears nobody, and this page does not know why: the first try after a restart failed, or the microphone did not start.
+function heal() {
+  if (mic || lost || lent || joining || moving || state.talk || Date.now() < healAt) return;
+  const d = deaf(state); if (!d) return;
+  healAt = Date.now() + 4000; lost = d; rejoin(false);
+}
 async function rejoin(front) {
-  if (!lost || mic || joining) return;
+  if (!lost || mic || joining || (!front && Date.now() < joinAt)) return;
   const device = lost; joining = true;
   try {
     const now = await call(device, '/api/live');
     if (!now.live?.on) lost = null;
-    else if (front || (!now.live.hearing && !now.live.paused)) { const value = await call(device, '/api/live/attach', { deviceId: device.id, client: me, name: heyName() }); lost = null; showLive(device, value); await micOn(device); }
-  } catch (x) { if (mic?.kind !== 'live') lost = device; console.info('coming back', x.message); } finally { joining = false; }
+    else if (front || (!now.live.hearing && !now.live.paused)) { const value = await call(device, '/api/live/attach', { deviceId: device.id, client: me, name: heyName() }); lost = null; showLive(device, value); if (untouched && screen(state).name === 'home') { state = update(state, { type: 'resume', device: device.id, now: Date.now() }).state; render(); } await micOn(device); }
+  } catch (x) { if (mic?.kind !== 'live') { lost = device; joinAt = Date.now() + 2000; } console.info('coming back', x.message); } finally { joining = false; }
 }
 // Only the one that opened the microphone may close it: a question you cancelled can end late, when the talk has it back.
 function micOff(own = mic) { if (!own || mic !== own) return; const { kind } = own; own.sender.stop(); mic = null; hears(null); if (kind === 'wake') awake(false); bridge.audioControl(false); if (kind === 'talk') giveBack(); }
@@ -375,7 +385,7 @@ let talkTimer = null;
 const setTalk = (value) => { state = update(state, { type: 'talk', value, settle: true, now: Date.now() }).state; render(); };
 async function talk(device, e) {
   let own = null;
-  const say = (what) => call(device, `/api/talk/${what}`, { deviceId: device.id, client: me }, 12000);
+  const say = (what) => call(device, `/api/talk/${what}`, { deviceId: device.id, client: me }, what === 'finish' ? 40_000 : 12_000); // a listener that still has to wake takes its time, and your words are worth the wait
   clearTimeout(talkTimer);
   try {
     if (e.what === 'cancel') { if (mic?.kind === 'talk') micOff(); return void await say('cancel'); }
@@ -447,7 +457,7 @@ async function resumeLive() {
   for (const { d, now } of found.filter((x) => x.now?.live?.on).toSorted((a, b) => b.now.live.hearing - a.now.live.hearing || b.now.live.id.localeCompare(a.now.live.id))) {
     try {
       showLive(d, await call(d, '/api/live/attach', { deviceId: d.id, client: me, name: heyName() }));
-      state = update(state, { type: 'resume', device: d.id, now: Date.now() }).state;
+      if (screen(state).name !== 'chat') state = update(state, { type: 'resume', device: d.id, now: Date.now() }).state; // you were in Ask: stay there
       render();
       if (!now.live.demo) await micOn(d);
       return;
@@ -477,12 +487,19 @@ function keepRoute() {
   kept = now; saved.nav = on ? { to: nav.to, by: nav.by, device: nav.device, trip: nav.trip, leg: nav.leg, since: Date.now() } : null;
   bridge.setLocalStorage(KEY, JSON.stringify(saved));
 }
+// The same for a chat with Ask. Every five minutes is enough: it only has to be younger than half an hour.
+let place = saved.at ? '-' : '';
+function keepPlace() {
+  const at = placeNow(state.stack, Date.now()), now = at ? `${at.device} ${at.agent} ${Math.floor(at.since / 300_000)}` : '';
+  if (now === place) return;
+  place = now; saved.at = at; bridge.setLocalStorage(KEY, JSON.stringify(saved));
+}
 let dueTimer = null;
 let warmed = 0, woken = 0;
 async function act(event) {
   const r = update(state, { now: Date.now(), ...event });
   state = r.state;
-  keepRoute(); render(); leavePage();
+  keepRoute(); keepPlace(); render(); leavePage();
   // Maps is open with Private on: Tor gets going now and stays, so no question waits for it.
   if (((state.priv && ['maps', 'nearby', 'places', 'trips', 'map', 'mapdo', 'saved', 'placedo', 'label', 'web', 'webfound', 'webpage'].includes(screen(state).name)) || (!state.plain && ['web', 'webfound'].includes(screen(state).name))) && Date.now() - warmed > 240_000) { warmed = Date.now(); secret.warm(); }
   // The same for the AI that browses: it needs a moment to start, so it starts when you open Web, or when you begin to ask for it.
@@ -557,7 +574,7 @@ async function run(e) {
     if (e.do === 'send') note = (await call(device, '/api/send', { deviceId: e.device, agent: e.agent, from: e.from, ...(e.agent === 'ask' && { model: e.model ?? state.model, better: e.better }), text: e.text, fresh: e.fresh, sessionId: e.session })).fresh ? 'Started a new chat' : '';
     if (e.do === 'start') { const { do: _, device: deviceId, ...what } = e; const { session } = await call(device, '/api/start', { ...what, deviceId }); state = update(state, { type: 'started', session, now: Date.now() }).state; note = ''; }
     if (e.do === 'new') { await call(device, '/api/new', { deviceId: e.device, agent: e.agent, model: state.model }); note = 'New chat'; }
-    if (e.do === 'chat') { await call(device, `/api/chat/${e.what}`, { deviceId: e.device, agent: e.agent }); note = e.what === 'save' ? 'Saved in Obsidian' : 'Deleted'; }
+    if (e.do === 'chat') { await call(device, `/api/chat/${e.what}`, { deviceId: e.device, agent: e.agent }); note = { save: 'Saved in Obsidian', halt: 'Stopped' }[e.what] ?? 'Deleted'; }
     if (e.do === 'open') { await call(device, '/api/open', { deviceId: e.device, agent: e.agent, sessionId: e.id }); note = 'Session opened'; }
     if (e.do === 'answer') { await call(device, '/api/answer', { deviceId: e.device, agent: e.agent, requestId: e.requestId, choice: e.choice }); note = { allow: 'Allowed once', always: 'Allowed', deny: 'Denied' }[e.choice]; }
   } catch (x) {
@@ -576,13 +593,13 @@ bridge.onEvenHubEvent((e) => {
     if (mic?.kind === 'talk' && state.talk?.phase === 'starting' && e.audioEvent.audioPcm?.length) { state = update(state, { type: 'talk', value: { ...state.talk, phase: 'listening' } }).state; render(); }
     return;
   }
-  touched = Date.now(); if (e.sysEvent?.eventType !== 5) away = false;
+  touched = Date.now(); if (e.sysEvent?.eventType !== 5) away = false; if (![4, 5].includes(e.sysEvent?.eventType)) untouched = false;
   if (e.menuItemClickEvent) { const item = view(state).menu[(e.menuItemClickEvent.itemID ?? 0) - 1]; return void (item && act({ type: 'menu', label: item.label })); }
   const type = e.sysEvent?.eventType ?? e.textEvent?.eventType ?? e.listEvent?.eventType ?? 0;
   // Even's own popups, a phone notification and maybe the lock also say "enter" and "exit": look, and carry on.
   if (type === 4 || type === 5) { if (mic && Date.now() - mic.heard > 2000) micAgain(); if (type === 4) rejoin(true); return void poll(); }
   // You really closed the app: finish the note now, and do not open on the old route next time.
-  if (type === 7) { const at = mic?.kind === 'live' ? mic.device : lent; lent = null; micOff(); if (saved.nav) { saved.nav = null; bridge.setLocalStorage(KEY, JSON.stringify(saved)); } if (at) call(at, '/api/live/stop', { deviceId: at.id, client: me }).catch(() => {}); return; }
+  if (type === 7) { const at = mic?.kind === 'live' ? mic.device : lent; lent = null; micOff(); if (saved.nav || saved.at) { saved.nav = saved.at = null; bridge.setLocalStorage(KEY, JSON.stringify(saved)); } if (at) call(at, '/api/live/stop', { deviceId: at.id, client: me }).catch(() => {}); return; }
   if (type === 3) return void act({ type: 'back' });
   if (type === 9 || type === 10) return void act({ type: type === 9 ? 'hold' : 'lift' });
   if (type > 3) return; // anything else is not a tap
@@ -645,9 +662,10 @@ render();
 if (devices.length) {
   poll(); setInterval(() => { if (eager() || Date.now() - polled >= SLOW_MS) poll(); }, 1000); setInterval(pollLive, 700);
   const nav = saved.nav, good = nav && devices.some((d) => d.id === nav.device) && Date.now() < (nav.trip ? nav.trip.end + 1_800_000 : nav.since + 6 * 3_600_000);
-  if (good) act({ type: 'guide', nav });
+  const again = placeAgain(saved.at, state.devices, Date.now());
+  if (good) act({ type: 'guide', nav }); else if (again) act({ type: 'reopen', stack: again });
   resumeLive();
   // A microphone sends sound all the time, even in a silent room. None for 5 seconds means it stopped.
-  setInterval(() => { if (mic && mic.kind !== 'talk' && Date.now() - mic.heard > 5000) micAgain(); moveTalk(); measure(); rejoin(false); waitForName().catch((x) => console.error('wake', x?.message)); }, 1000);
+  setInterval(() => { if (mic && mic.kind !== 'talk' && Date.now() - mic.heard > 5000) micAgain(); moveTalk(); measure(); rejoin(false); heal(); waitForName().catch((x) => console.error('wake', x?.message)); }, 1000);
 }
 console.log('G2 Hub ready');

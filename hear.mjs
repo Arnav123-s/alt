@@ -37,7 +37,7 @@ export function createSplitter({ pause, stopPause }) {
 export const hasModel = (dir, name) => existsSync(join(dir, MODELS[name].folder, 'tokens.txt')) && existsSync(join(dir, 'engine', 'node_modules', 'sherpa-onnx-node'));
 
 export function createEars({
-  dir, prefer = 'nemotron', threads = 0, restMs = 10 * 60_000, behindS = 6, retryMs = 1000,
+  dir, prefer = 'nemotron', threads = 0, restMs = 10 * 60_000, behindS = 6, retryMs = 1000, log = () => {},
   has = (name) => hasModel(dir, name),
   run = (name) => fork(join(import.meta.dirname, 'hear-child.mjs'), [dir, name, String(threads)], { serialization: 'advanced', execArgv: ['--max-old-space-size=200'], stdio: ['ignore', 'ignore', 'inherit', 'ipc'], windowsHide: true }),
 }) {
@@ -50,12 +50,12 @@ export function createEars({
 
   function start(pick = order.find(has)) {
     if (child || closed || !pick) return;
-    name = pick; up = false;
+    name = pick; up = false; const from = Date.now();
     const c = child = run(pick);
     for (const id of open.keys()) tell({ do: 'open', id });
     c.on('message', (m) => {
       if (c !== child) return;
-      if (m.ready) { up = true; fails = 0; return all(''); }
+      if (m.ready) { up = true; fails = 0; log(`${pick} ready after ${((Date.now() - from) / 1000).toFixed(1)} s`); return all(''); }
       const l = open.get(m.id);
       if (!l) return;
       if (m.final) l.on.onFinal(m.final);
@@ -68,6 +68,7 @@ export function createEars({
       child = null; up = false;
       for (const l of open.values()) { l.sent = 0; l.heard = 0; if (l.ending) l.ended(); }
       if (closed || !open.size) return;
+      log(`${pick} stopped by itself`);
       all('Hearing stopped. Starting it again.');
       // A listener that keeps failing gives way to the lighter one.
       const spare = order.find((n) => n !== pick && has(n));
@@ -84,7 +85,7 @@ export function createEars({
     for (const o of open.values()) { o.sent = 0; o.heard = 0; }
     start('kroko');
     old?.kill();
-    all('Changed to the lighter listener.');
+    log('too slow for this computer, changed to the light one'); all('Changed to the lighter listener.');
     setTimeout(() => { if (up) all(''); }, 5000);
   }
   function rest() {

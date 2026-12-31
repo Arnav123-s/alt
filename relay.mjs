@@ -283,7 +283,7 @@ export function createRelay({
       return { ok: true };
     },
     async 'POST /api/new'(body) {
-      if (isAsk(body.agent)) { here(body.deviceId); askers[body.agent].fresh(); askers[body.agent].warm(body.model); return { ok: true }; }
+      if (isAsk(body.agent)) { here(body.deviceId); askers[body.agent].fresh(); askers[body.agent].warm(body.model); talk?.warm?.(); return { ok: true }; } // you speak next: the listener needs a moment too
       const agent = find(body);
       chats.get(agent.id)?.stop.abort();
       chats.delete(agent.id);
@@ -328,9 +328,12 @@ export function createRelay({
     // Keep a chat, or throw it away. Nothing is kept unless you say so.
     const which = (body) => { here(body.deviceId); if (!isAsk(body.agent)) throw new Refuse(404, 'Unknown AI.'); return askers[body.agent]; };
     routes['POST /api/chat/save'] = async (body) => { await which(body).save(); return { ok: true }; };
+    routes['POST /api/chat/halt'] = async (body) => { which(body).halt(); return { ok: true }; };
     routes['POST /api/chat/delete'] = async (body) => { which(body).fresh(); return { ok: true }; };
     routes['GET /api/drawing'] = async (body, query) => ({ svg: which({ deviceId: query.get('deviceId'), agent: query.get('agent') }).drawing() });
   }
+  // The phone (re)started the page, and where it went on. Never what was on it.
+  routes['POST /api/page'] = async (body) => { here(body.deviceId); console.log(`page: opened${['ask', 'listen', 'map'].includes(body.at) ? `, back in ${body.at}` : ''}`); return {}; };
   // What each use costs the glasses: only times and percentages.
   routes['POST /api/battery'] = async (body) => {
     here(body.deviceId);
@@ -528,13 +531,14 @@ Answer in plain text under 60 words, answer first, no markdown. Just talk: do no
   writeFileSync(join(config.cwd, 'opencode', 'opencode.json'), readFileSync(join(here, 'opencode-rules.json')));
   const secret = (id) => { try { return readFileSync(join(home, `${id}-token.txt`), 'utf8').replace(/^\uFEFF/, '').trim(); } catch { return ''; } };
   // Hearing runs on this computer. Answers and notes come from two small Hermes agents.
-  const ears = createEars({ dir: config.speech ?? join(home, 'speech'), prefer: config.listener });
+  const log = (who) => (what) => console.log(`${who}: ${what}`); // times and reasons, never words
+  const ears = createEars({ log: log('listener'), dir: config.speech ?? join(home, 'speech'), prefer: config.listener });
   const { answer = 'answer', notes = 'notes' } = config.hermes || {};
   const hermesHome = join(process.env.LOCALAPPDATA ?? homedir(), 'hermes', 'profiles');
   const noHermes = () => (config.hermes === false || !existsSync(join(hermesHome, answer)) || !existsSync(join(hermesHome, notes)) ? 'Hermes is not set up on this computer.' : '');
   const room = (name) => join(home, 'hermes', name); // our own folders, so cleaning up can only touch our own chats
-  const answerer = createHermes({ profile: answer, cwd: room('class'), conversations: 4, quick: 2, hedgeMs: 5000, warmUp: 'Latest words: Okay, so.' });
-  const noter = createHermes({ profile: notes, cwd: room('notes'), conversations: config.fixWords ? 2 : 1 });
+  const answerer = createHermes({ log: log('hermes for answers'), profile: answer, cwd: room('class'), conversations: 4, quick: 2, hedgeMs: 5000, warmUp: 'Latest words: Okay, so.' });
+  const noter = createHermes({ log: log('hermes for notes'), profile: notes, cwd: room('notes'), conversations: config.fixWords ? 2 : 1 });
   const FIX = 'This is a cleaning job, not a note. Below are numbered subtitle lines from a live microphone. Fix only words that were clearly misheard, plus capitals and punctuation. Do not reword, shorten, add or answer anything. Reply only with the lines you changed, as: number: fixed line\n\n';
   const vault = config.vault ?? '', memory = createMemory({ vault });
   const store = createStore({ local: join(home, 'live'), vault, copy: config.notesCopy ? (x) => {
@@ -549,23 +553,23 @@ Answer in plain text under 60 words, answer first, no markdown. Just talk: do no
   if (saved) console.log(`${saved} unfinished talk(s) from before are now in Obsidian.`);
   // The strong one: its own agent and its own folder, shared by "Ask strong" and a strong answer in Listen. Every question is a new conversation.
   const best = { model: 'kimi-k3.1-pro', effort: 'high', perDay: 30, ...config.strong };
-  const thinker = createHermes({ profile: answer, cwd: room('strong'), model: `opencode-go:${best.model}`, effort: best.effort, freshAfter: 1 });
+  const thinker = createHermes({ log: log('hermes for kimi'), profile: answer, cwd: room('strong'), model: `opencode-go:${best.model}`, effort: best.effort, freshAfter: 1 });
   const plan = createPlan({ file: join(home, 'strong.json'), profile: answer, perDay: best.perDay });
   const live = createLive({
-    strong: noHermes() ? null : thinker, plan, ...config.live, makeEar: ears.makeEar, answerer, noter, demo: makeDemo(), memory, store, ready: () => ears.ready() || noHermes(),
+    log: log('listen'), strong: noHermes() ? null : thinker, plan, ...config.live, makeEar: ears.makeEar, answerer, noter, demo: makeDemo(), memory, store, ready: () => ears.ready() || noHermes(),
     fixer: config.fixWords ? { ask: (t, o) => noter.ask(FIX + t, o), warm() {} } : null,
   });
-  const talk = createTalk({ ready: ears.ready, makeEar: ears.makeEar });
+  const talk = createTalk({ ready: ears.ready, makeEar: ears.makeEar, warm: ears.warm, log: log('speaking') });
   const tor = config.tor === false ? null : createTor({ exe: join(home, 'tor', 'tor.exe'), dir: join(home, 'tor') });
   // Browses the web for you, on the cheapest model that did it well. It reads pages through Tor, and gets nothing of yours but the question.
-  const browse = createAsk({ id: 'browse', name: 'Browse', hermes: createHermes({ profile: answer, cwd: room('browse'), conversations: 2, ...config.browse }), ready: () => noHermes() || (tor?.can() ? '' : 'Tor is not on this computer yet.'), open: (q) => tor.page(q), prepare: () => tor.ready().catch(() => {}), ms: 180_000, callMs: 75_000 });
-  const strong = createAsk({ id: 'strong', name: 'Ask strong', helper: browse, hermes: thinker, plan, store, memory, ready: noHermes, ms: 300_000 });
+  const browse = createAsk({ log: log('browse'), id: 'browse', name: 'Browse', hermes: createHermes({ log: log('hermes for browse'), profile: answer, cwd: room('browse'), conversations: 2, ...config.browse }), ready: () => noHermes() || (tor?.can() ? '' : 'Tor is not on this computer yet.'), open: (q) => tor.page(q), prepare: () => tor.ready().catch(() => {}), ms: 180_000, callMs: 75_000 });
+  const strong = createAsk({ log: log('ask'), id: 'strong', name: 'Ask strong', helper: browse, hermes: thinker, plan, store, memory, ready: noHermes, ms: 300_000 });
   // One chat, and you pick the AI. Another one (ChatGPT, once Hermes is signed in to it) is one more line in "models" in the private settings.
   const own = [{ id: 'deepseek', name: 'DeepSeek', about: 'Thinks longer', model: 'opencode-go:deepseek-v4.1-flash', effort: 'max' }, ...(config.models ?? [])].filter((m) => /^[a-z0-9-]{1,30}$/.test(m.id ?? '') && m.name && m.model);
-  const models = [{ id: 'muse', name: 'Muse', about: 'Quick, for everyday', hermes: createHermes({ profile: answer, cwd: room('ask'), effort: 'high', hedgeMs: 0, ...config.ask }), ms: 90_000 },
-    ...own.map((m) => ({ id: m.id, name: m.name, about: m.about, ms: 300_000, hermes: createHermes({ profile: answer, cwd: room(`ask-${m.id}`), model: m.model, effort: m.effort ?? '' }) })),
+  const models = [{ id: 'muse', name: 'Muse', about: 'Quick, for everyday', hermes: createHermes({ log: log('hermes for muse'), profile: answer, cwd: room('ask'), effort: 'high', hedgeMs: 0, ...config.ask }), ms: 90_000 },
+    ...own.map((m) => ({ id: m.id, name: m.name, about: m.about, ms: 300_000, hermes: createHermes({ log: log(`hermes for ${m.id}`), profile: answer, cwd: room(`ask-${m.id}`), model: m.model, effort: m.effort ?? '' }) })),
     { id: 'kimi', name: best.name ?? 'Kimi', about: 'The strongest, and it draws', hermes: thinker, plan, ms: 300_000 }];
-  const ask = createAsk({ models, usage: plan, helper: browse, store, memory, ready: noHermes, near: () => (live.view().live?.on && !live.view().live.demo && answerer.free() ? answerer : null) });
+  const ask = createAsk({ log: log('ask'), models, usage: plan, helper: browse, store, memory, ready: noHermes, near: () => (live.view().live?.on && !live.view().live.demo && answerer.free() ? answerer : null) });
   // Hearing its name already wakes the helper, for an order in words our own rules do not know.
   let warmed = 0;
   const wake = createWake({ ready: ears.ready, makeEar: ears.makeEar, onName: () => { if (noHermes() || Date.now() - warmed < 60_000) return; warmed = Date.now(); ask.warm(); } });

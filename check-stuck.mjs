@@ -1,0 +1,58 @@
+// The evening of 2026-12-30 again, on the pretend glasses: a listener that wakes slowly, an AI that hangs, looks that get lost, the
+// phone starting the page again, a talk nobody hears, and a note that takes long. node check-stuck.mjs   (about a minute and a half)
+// A pretend computer and pretend AIs: nothing of your plan is used, nothing is saved.
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createAsk } from './ask.mjs';
+import { createLive } from './live.mjs';
+import { createRelay } from './relay.mjs';
+import { createTalk } from './talking.mjs';
+const here = import.meta.dirname, PORT = 3477, SCREENS = 5191, SIM = 9897, CDP = 9339, token = 'check-only-'.padEnd(64, '0'), home = mkdtempSync(join(tmpdir(), 'g2-stuck-')), all = [], sim = `http://127.0.0.1:${SIM}/api`, wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (test, ms) => { const from = Date.now(); while (Date.now() - from < ms) { if (await Promise.resolve().then(test).catch(() => false)) return ((Date.now() - from) / 1000).toFixed(1); await wait(100); } return ''; };
+let hang = false, slowWords = 0, note = null, broken = 0; const asked = [];
+const mind = { warm: async () => {}, rest() {}, busy: () => false, forget: async () => {}, close: async () => {}, ask(q, o) { asked.push(q); return new Promise((yes, no) => { o.signal?.addEventListener('abort', () => no(new Error('Not needed any more.'))); if (!hang) setTimeout(() => { const t = `KIND: answer\nTITLE: T\nTEXT: Answer number ${asked.length}.\nMORE: none\nSOURCE: none`; o.onText(t); yes(t); }, 300); }); } };
+const quiet = () => ({ warm: async () => {}, free: () => true, ask: async () => 'none', close: async () => {} });
+const live = createLive({ makeEar: (on) => { on.onProblem(''); return { send() {}, async finish() {} }; }, answerer: quiet(), noter: { ...quiet(), ask: () => new Promise((r) => { note = () => r('label: Test\n# Test\n\nA note that is long enough.'); }) }, demo: () => ({}), store: { labels: () => [], keep() {}, publish() {}, forget() {}, finish() {} } });
+const ask = createAsk({ models: [{ id: 'muse', name: 'Muse', about: 'Quick', hermes: mind }] });
+const talk = createTalk({ connectMs: 25_000, makeEar: (on) => { if (slowWords) setTimeout(() => on.onProblem(''), slowWords); else on.onProblem(''); return { send() { on.onPartial('How far does the ball go?'); }, async finish() {} }; } });
+const relay = createRelay({ deviceId: 'laptop', deviceName: 'Laptop', token, cwd: home, terminalUrl: 'http://127.0.0.1:9', agents: [], ask, talk, live });
+// Lost looks: the computer does not answer those questions for a moment.
+const answer = relay.server.listeners('request')[0]; let lose = () => false; relay.server.removeAllListeners('request'); relay.server.on('request', (q, r) => (lose(q.url) ? (broken++, q.socket.destroy()) : answer(q, r)));
+let good = true; const report = (what, ok, more = '') => { good &&= !!ok; console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}${more}`); };
+const run = (command, cwd, env) => { const c = spawn(command, { cwd, shell: true, windowsHide: true, stdio: 'ignore', env: { ...process.env, G2_HUB_HOME: home, ...env } }); all.push(c); };
+const press = async (action, n = 1) => { for (let i = 0; i < n; i++) { await fetch(`${sim}/input`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) }); await wait(900); } };
+const shot = async (name) => writeFileSync(join(here, 'shots', `${name}.png`), Buffer.from(await (await fetch(`${sim}/screenshot/glasses`)).arrayBuffer()));
+// What the phone page says it shows: the same words as the lens.
+async function inside(code) {
+  const page = (await (await fetch(`http://127.0.0.1:${CDP}/json`)).json()).find((x) => x.type === 'page' && x.url.includes(String(SCREENS))), ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((r, no) => { ws.onopen = r; ws.onerror = no; });
+  const got = await new Promise((r) => { ws.onmessage = (m) => r(JSON.parse(m.data).result?.result?.value); ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: code } })); }); ws.close(); return got ?? '';
+}
+const lens = () => inside("document.getElementById('where').textContent + ' | ' + document.getElementById('text').textContent"), says = (re) => until(async () => re.test(await lens()), 15_000), send = async () => { await says(/tap to send/i); await wait(900); await press('click'); }, again = async () => { await inside('setTimeout(() => location.reload(), 50); 1'); await wait(1500); };
+try {
+  mkdirSync(join(here, 'shots'), { recursive: true });
+  await new Promise((r) => relay.server.listen(PORT, '127.0.0.1', r)); writeFileSync(join(home, 'devices.json'), JSON.stringify([{ id: 'laptop', name: 'Laptop', url: `http://127.0.0.1:${PORT}`, token }]));
+  run(`npx vite --port ${SCREENS} --bypass-lock`, join(here, 'app')); await until(async () => (await fetch(`http://127.0.0.1:${SCREENS}/setup.json`)).ok, 20_000);
+  run(`evenhub-simulator --automation-port ${SIM} http://127.0.0.1:${SCREENS}/`, here, { WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP}` }); await until(async () => (await fetch(`${sim}/screenshot/glasses`)).ok, 30_000); await wait(3000);
+  // The listener needs 14 seconds. The phone used to give up after 12 and throw your words away.
+  slowWords = 14_000; await press('down', 2); await press('click'); await wait(800); await press('click'); await wait(1500); await press('click'); // done speaking long before it is awake
+  const words = await until(() => ask.thread().length === 1, 30_000); report('Ask: the listener wakes slowly, and your words still arrive', Number(words) > 5, `, ${words} s after the tap`); slowWords = 0;
+  // Two looks get lost in a row.
+  await wait(1200); let n = 0; lose = (u) => u === '/api/state' && n++ < 2; const seen = []; for (let i = 0; i < 25; i++) { seen.push(await lens()); await wait(200); } lose = () => false; report('Two lost looks: the chat stays on the lens', broken >= 2 && seen.every((x) => /Answer number 1/.test(x) && !/is off/.test(x)), `, ${broken} lost`);
+  // The phone starts the page again.
+  await again(); const back = await until(async () => /Answer number 1/.test(await lens()), 10_000); await shot('stuck-1-again'); report('The page starts again in Ask: back in the same chat', back, `, ${back} s`);
+  // An AI that never answers.
+  hang = true; await press('click'); await press('click'); await send(); await until(() => ask.state().status === 'busy', 8000); await wait(3500); await shot('stuck-2-busy'); await press('click'); const stopped = await until(() => ask.state().status === 'done', 4000); await wait(1200); await shot('stuck-3-stopped');
+  report('An AI that hangs: one tap stops it', stopped && /Stopped/.test(await lens())); hang = false; await press('click'); await send(); report('... and the next question gets its answer', await until(() => ask.thread().length === 2, 10_000));
+  // Listen: the page starts again while the computer does not answer at first.
+  await press('double_click'); await press('up', 2); await press('click'); report('Listening', await until(() => live.view().live?.on && live.view().live.hearing, 10_000)); const id = live.view().live.id; live.view().live; await wait(1000);
+  lose = (u) => u.startsWith('/api/live'); await again(); await wait(4500); lose = () => false; const heard = await until(async () => { const l = live.view().live; return l.on && l.hearing; }, 20_000); await wait(1200); const at = await lens(); await shot('stuck-4-listen');
+  report('The page starts again and the first tries fail: Listen is heard again by itself', heard && live.view().live.id === id, `, ${heard} s after the line came back`); report('... and it is on the lens', /Answers show up|Listen/.test(at), `: ${at.replace(/\s+/g, ' ').slice(0, 60)}`);
+  // Stop, and start a new talk while the note of the first is still being written.
+  live.help({ text: 'plants need light to grow well' }); await wait(100); live.view(); const first = live.view().live.id; await press('click'); await press('down'); await press('click'); await wait(1500); await press('click'); const second = await until(() => live.view().live.on && live.view().live.id !== first, 8000); report('A new talk starts right after the last one', second); note?.();
+  const { entries } = await (await fetch(`${sim}/console`)).json(), bad = entries.filter((e) => e.level === 'error' && !/Failed to load|ERR_|fetch/.test(e.message)); report('No errors on the screen', !bad.length, bad.map((e) => ` ${e.message.slice(0, 200)}`).join(' |'));
+} catch (e) { report(e.stack, false); } finally {
+  for (const c of all) spawnSync('taskkill', ['/pid', String(c.pid), '/T', '/F'], { windowsHide: true }); await wait(300); rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+}
+console.log(good ? 'ALL GOOD' : 'NOT GOOD'); process.exit(good ? 0 : 1);

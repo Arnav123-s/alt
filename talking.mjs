@@ -2,14 +2,14 @@
 // never sends the words anywhere: the glasses show them first, and you tap to send.
 import { Refuse } from './refuse.mjs';
 
-export function createTalk({ makeEar, ready = () => '', maxMs = 90_000, connectMs = 20_000 }) {
+export function createTalk({ makeEar, ready = () => '', warm = () => {}, log = () => {}, maxMs = 90_000, connectMs = 20_000 }) {
   let s = null;
   const end = () => { const x = s; s = null; clearTimeout(x?.timer); return x; };
   const mine = (client) => { if (!s || s.client !== client) throw new Refuse(409, 'Not listening any more.'); return s; };
   const words = (x) => `${x.text} ${x.partial}`.replace(/\s+/g, ' ').trim();
 
   return {
-    ready,
+    ready, warm: () => { if (!ready()) warm(); },
     start({ client }) {
       if (!client) throw new Refuse(400, 'Missing screen name.');
       if (ready()) throw new Refuse(409, ready());
@@ -32,12 +32,13 @@ export function createTalk({ makeEar, ready = () => '', maxMs = 90_000, connectM
       return { text: words(x) };
     },
     async finish({ client }) {
-      const x = mine(client);
+      const x = mine(client), from = Date.now();
       end();
       // A quick message can be over before the listener has started.
       for (const until = Date.now() + connectMs; x.problem === null && Date.now() < until;) await new Promise((r) => setTimeout(r, 20));
       await x.ear.finish();
       if (!words(x) && x.problem !== '') throw new Refuse(502, x.problem || 'Hearing did not start. Try again.');
+      log(`${words(x) ? 'words' : 'no words'} after ${((Date.now() - from) / 1000).toFixed(1)} s`);
       return { text: words(x).slice(0, 4000) };
     },
     cancel({ client }) { if (s?.client === client) end().ear.finish(); return { text: '' }; },

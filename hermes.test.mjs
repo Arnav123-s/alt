@@ -79,3 +79,36 @@ test('Hermes: once its words are all here a conversation makes room, though Herm
   const { h } = rig(t, { conversations: 3, quick: 1, toldMs: 30 }); await h.ask('hi'); await wait(30); let ended = false; const first = h.ask('tail').then((s) => { ended = true; return s; }); await wait(10); assert.equal(h.free(), false);
   await wait(80); assert.equal(h.free(), true); assert.match(await h.ask('hi'), /^from s[23]$/); assert.equal(ended, false); assert.equal(await first, 'all of it');
 });
+// A start that hangs: it takes the question and never says a word (the Dell, evening of 2026-12-30).
+const DEAF = "process.stdin.resume();process.stdin.on('end',()=>process.exit(0));";
+test('Hermes: a start that hangs ends by itself, and the next question starts it afresh', async (t) => {
+  let n = 0; const { h } = rig(t, { startMs: 900, run: () => spawn(process.execPath, ['-e', n++ ? FAKE : DEAF], { stdio: ['pipe', 'pipe', 'inherit'] }) });
+  await assert.rejects(Promise.race([h.ask('hi'), wait(3000).then(() => 'still waiting')]).then((x) => { if (x === 'still waiting') return x; }), /too long/);
+  assert.equal(await h.ask('hi'), 'from s1'); assert.equal(n, 2);
+});
+test('Hermes: a question you take back does not wait for a slow start', async (t) => {
+  const { h } = rig(t, { startMs: 5000, run: () => spawn(process.execPath, ['-e', DEAF], { stdio: ['pipe', 'pipe', 'inherit'] }) }), end = new AbortController(), from = Date.now();
+  const asked = h.ask('hi', { signal: end.signal }); asked.catch(() => {}); setTimeout(() => end.abort(), 50);
+  await assert.rejects(Promise.race([asked, wait(2000)]), /Not needed/); assert.ok(Date.now() - from < 1500);
+});
+// A laptop that slept, or a full one: Hermes is still there, but says nothing any more, not even to "stop".
+const FROZEN = FAKE.replace("const m=JSON.parse(l);", "const m=JSON.parse(l);if(globalThis.ice)return;if(m.params?.prompt?.[0].text==='freeze'){globalThis.ice=1;return;}");
+test('Hermes: when it freezes after it was awake, the next questions get a fresh one', async (t) => {
+  let n = 0; const run = () => spawn(process.execPath, ['-e', n++ ? FAKE : FROZEN], { stdio: ['pipe', 'pipe', 'inherit'] }), { h } = rig(t, { hungMs: 200, run });
+  assert.equal(await h.ask('hi'), 'from s1'); await assert.rejects(h.ask('freeze', { ms: 60 }), /too long/);
+  let said; for (let i = 0; i < 20 && !said; i++) { said = await h.ask('hi', { ms: 100 }).catch(() => null); await wait(50); } assert.equal(said, 'from s1'); assert.equal(n, 2);
+});
+test('Hermes: the same when you stop the question yourself', async (t) => {
+  let n = 0; const run = () => spawn(process.execPath, ['-e', n++ ? FAKE : FROZEN], { stdio: ['pipe', 'pipe', 'inherit'] }), { h } = rig(t, { hungMs: 200, cancelMs: 100, run }), end = new AbortController();
+  await h.ask('hi'); const asked = h.ask('freeze', { signal: end.signal }); setTimeout(() => end.abort(), 30); await assert.rejects(asked, /Not needed/);
+  let said; for (let i = 0; i < 20 && !said; i++) { said = await h.ask('hi', { ms: 100 }).catch(() => null); await wait(50); } assert.equal(said, 'from s1'); assert.equal(n, 2);
+});
+// Slow is not frozen: opening a new conversation takes long, while the other one is still speaking.
+const SLOWOPEN = FAKE.replace("w({id:m.id,result:{sessionId:'s'+(++n)}});", "{const s='s'+(++n);setTimeout(()=>w({id:m.id,result:{sessionId:s}}),n===3?700:1);}").replace("const slow=", "if(q==='talk'){let i=0;const e=setInterval(()=>{say('.');if(++i===15){clearInterval(e);w({id:m.id,result:{}});}},60);return;}const slow=");
+test('Hermes: slow to open a new conversation while another is speaking is not frozen: nothing is cut off', async (t) => {
+  let n = 0; const { h } = rig(t, { conversations: 2, freshAfter: 1, hungMs: 250, run: () => { n++; return spawn(process.execPath, ['-e', SLOWOPEN], { stdio: ['pipe', 'pipe', 'inherit'] }); } });
+  await h.ask('hi'); assert.equal(await h.ask('talk'), '.'.repeat(15)); await wait(300); assert.match(await h.ask('hi'), /^from /); assert.equal(n, 1, 'still the same Hermes');
+});
+test('Hermes: warm says whether it is really awake', async (t) => {
+  let n = 0; const { h } = rig(t, { startMs: 900, run: () => spawn(process.execPath, ['-e', n++ ? FAKE : DEAF], { stdio: ['pipe', 'pipe', 'inherit'] }) }); assert.equal(await h.warm(), false); assert.equal(await h.warm(), true);
+});
