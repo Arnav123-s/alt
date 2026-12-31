@@ -412,6 +412,12 @@ test('T3 Code: a new chat asks for folder, AI, model and effort, then your words
   let s = got(offer); assert.deepEqual([view(s).items.map((i) => i.label), view(s).body], [['Talk', 'AI', 'Model', 'Effort', 'Folder'], 'Codex\nLuna\nMedium\nSite']);
   assert.deepEqual(view(walk(s, 'Model', 'Plain')).items.map((i) => i.label), ['Talk', 'AI', 'Model', 'Folder'], 'no effort to pick, no row for it');
   s = walk(s, 'Effort'); assert.equal(view(s).items[view(s).pick].label, 'Medium', 'you start on the one in use');
+  // Long lists start short, the mode is a row when there is a choice, and another computer brings its own list.
+  const many = got({ ...offer, ais: [{ ...offer.ais[0], modes: [{ id: 'auto', name: 'Auto' }, { id: 'approval-required', name: 'Asks first' }], models: Array.from({ length: 30 }, (_, i) => ({ id: `m${i}`, name: `Model ${i}`, effort: null })) }] });
+  assert.match(view(many).header, /auto/); assert.deepEqual(view(many).items.map((i) => i.label), ['Talk', 'AI', 'Model', 'Folder', 'Mode']); const short = walk(many, 'Model'); assert.equal(view(short).items.length, 12); const all = tap(short, 'All 30 models').state; assert.equal(view(all).items.length, 30); assert.deepEqual(tap(all, 'Model 29').effect, { do: 'save', choice: { model: 'm29' } });
+  const asks = tap(walk(many, 'Mode'), 'Asks first').state; assert.match(view(asks).header, /asks first/); assert.equal(screen(tap(asks, 'Talk').state).draft.mode, 'approval-required');
+  const two = { ...many, devices: [...many.devices.filter((d) => d.id !== 'hp'), { id: 'hp', name: 'HP', kind: 'laptop' }], status: { ...many.status, hp: on(t3()) } }; assert.equal(view(two).items[1].label, 'Computer');
+  const other = tap(walk(two, 'Computer'), 'HP'); assert.deepEqual([other.effect, screen(other.state).name, screen(other.state).device, other.state.stack.length], [{ do: 'choices', device: 'hp' }, 'newchat', 'hp', two.stack.length]);
   const low = tap(s, 'Low'); assert.deepEqual(low.effect, { do: 'save', choice: { effort: 'low' } }); assert.match(view(low.state).body, /Low/);
   assert.match(view({ ...low.state, choice: { ai: 'gone', model: 'gone', folder: 'q' } }).body, /^Codex\nLuna\nMedium\nNotes$/, 'a choice that is no longer offered falls back');
   const talk = tap(low.state, 'Talk'); assert.equal(talk.effect.what, 'start'); s = talk.state;

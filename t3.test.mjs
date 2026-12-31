@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { allowed, createT3 } from './t3.mjs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { allowed, createT3, offers, t3Kept } from './t3.mjs';
 import { createRelay } from './relay.mjs';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -8,13 +11,14 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 function fake(extra = {}) {
   const x = { sent: [], answers: [], requests: [], on: true, pass: true, commands: [], threads: { a: { run: 'r1', status: 'completed', pending: 0, messages: [['user', 'r1', 'hi'], ['assistant', 'r1', 'old answer']] }, b: { run: 'q1', status: 'completed', pending: 0, messages: [['user', 'q1', 'yo'], ['assistant', 'q1', 'other']] } } };
   const run = async (c, input) => {
+    if (c[1] === 'start') { x.begun = { c, input }; x.threads.n = { run: 'r', status: 'running', pending: 0, messages: [] }; return { threadId: 'n', runId: 'r' }; }
     x.commands.push(c.join(' '));
     if (c[1] === 'list') return c[3] === 'p1' ? [{ threadId: 'a', title: 'Fix login', updatedAt: '2026-01-02', waitingForInput: x.threads.a.pending > 0 }] : [{ threadId: 'b', title: 'Notes', updatedAt: '2026-01-03' }];
     const id = c[1] === 'show' ? c.at(-1) : c[3], t = x.threads[id];
     if (c[1] === 'show') return { thread: { threadId: id, title: 'T ' + id, status: t.status, latestRunId: t.run, activeRunId: null, runtimeMode: 'approval-required', pendingRequestCount: t.pending }, messages: t.messages.map(([role, runId, text]) => ({ role, runId, text })) };
     x.sent.push([id, input]); return t.pending ? { requestId: 'u', delivery: 'answered' } : { runId: 'r2' };
   };
-  const desk = { ready: () => x.pass, requests: async () => x.requests, answer: async (...a) => { x.answers.push(a); }, ais: async () => [{ id: 'codex', name: 'Codex', models: [{ id: 'm1', name: 'M1', effort: { id: 'reasoningEffort', now: 'low', list: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] } }] }], start: async (o) => { x.started = o; x.threads.n = { run: null, status: 'starting', pending: 0, messages: [] }; return 'n'; } };
+  const desk = { ready: () => x.pass, requests: async () => x.requests, answer: async (...a) => { x.answers.push(a); }, ais: async () => [{ id: 'codex', name: 'Codex', modes: [{ id: 'auto', name: 'Auto' }, { id: 'approval-required', name: 'Asks first' }], models: [{ id: 'm1', name: 'M1', effort: { id: 'reasoningEffort', now: 'low', list: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] } }] }], start: async (o) => { x.started = o; x.threads.n = { run: null, status: 'starting', pending: 0, messages: [] }; return 'n'; } };
   return Object.assign(x, { t3: createT3({ run, desk, projects: async () => [{ id: 'p1', title: 'Site' }, { id: 'p2', title: 'School' }], running: () => x.on, busyMs: 10, quietMs: 10, ...extra }) });
 }
 const until = async (x, ok) => { for (let i = 0; i < 100; i++) { const s = x.t3.state(); if (ok(s)) return s; await wait(10); } assert.fail(JSON.stringify(x.t3.state())); };
@@ -105,7 +109,25 @@ test('T3: a new chat starts only with what was offered, in auto mode, and waits 
   assert.equal(await x.t3.start(want), 'n'); assert.deepEqual([x.started.mode, x.started.effort], ['auto', { id: 'reasoningEffort', value: 'high' }]);
   for (let i = 0; i < 5; i++) { const s = x.t3.state(); assert.deepEqual([s.session, s.status, s.asked], ['n', 'busy', 'Fix the login']); await wait(12); }
   Object.assign(x.threads.n, { run: 'r', status: 'completed', messages: [['user', 'r', 'Fix the login'], ['assistant', 'r', 'Done']] }); assert.equal((await until(x, (s) => s.status === 'done')).reply, 'Done');
-  x.pass = false; await assert.rejects(x.t3.choices(), /double-click Connect T3/);
+  await x.t3.start({ ...want, mode: 'approval-required' }); assert.equal(x.started.mode, 'approval-required'); await assert.rejects(x.t3.start({ ...want, mode: 'full-access' }), /Pick the folder/);
+});
+test('T3: every AI is offered with its own word for effort, and only ways that ask', () => {
+  const sel = (id) => ({ capabilities: { optionDescriptors: [{ id: 'contextWindow', type: 'select', options: [{ id: '1m' }] }, { id, type: 'select', options: [{ id: 'low' }, { id: 'high', isDefault: true }] }] } }), ai = (instanceId, m, more) => ({ instanceId, enabled: true, installed: true, models: [m], ...more });
+  const all = offers([ai('codex', { slug: 'a', ...sel('reasoningEffort') }), ai('antigravity', { slug: 'b', ...sel('thought_level') }), ai('cursor', { slug: 'c', ...sel('reasoning_effort') }), ai('grok', { slug: 'd', ...sel('reasoning') }), ai('out', { slug: 'e' }, { auth: { status: 'unauthenticated' } }), ai('off', { slug: 'f' }, { enabled: false }), ai('wild', { slug: 'g' }, { supportedRuntimeModes: ['full-access'] }), ai('careful', { slug: 'h' }, { supportedRuntimeModes: ['approval-required', 'full-access'] })]);
+  assert.deepEqual(all.map((a) => [a.id, a.models[0].effort?.id, a.models[0].effort?.now, a.modes.map((m) => m.id).join()]), [['codex', 'reasoningEffort', 'high', 'auto,approval-required'], ['antigravity', 'thought_level', 'high', 'auto,approval-required'], ['cursor', 'reasoning_effort', 'high', 'auto,approval-required'], ['grok', 'reasoning', 'high', 'auto,approval-required'], ['careful', undefined, undefined, 'approval-required']]);
+  assert.deepEqual(offers([{ ...ai('o'), models: [{ slug: 'x', subProvider: 'Other' }, { slug: 'y', subProvider: 'OpenCode Go' }, { slug: 'z' }] }], [{ provider: 'o', model: 'z' }])[0].models.map((m) => m.id), ['z', 'y', 'x']);
+});
+test('T3: without the pass a chat starts by T3 Code\'s own command, but never when that would be full access', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'g2-t3-')); t.after(() => rmSync(home, { recursive: true })); mkdirSync(join(home, 'userdata')); mkdirSync(join(home, 'caches'));
+  const put = (f, o) => writeFileSync(join(home, ...f.split('/')), JSON.stringify(o)), ai = (checkedAt) => ({ displayName: 'Codex', enabled: true, installed: true, checkedAt, models: [{ slug: 'm1', name: 'M1', capabilities: { optionDescriptors: [{ id: 'reasoningEffort', type: 'select', options: [{ id: 'high' }] }] } }] });
+  put('caches/codex.json', ai('2026-12-31T10:00:00Z')); put('caches/removed.json', ai('2026-12-01T10:00:00Z')); put('caches/turned-off.json', ai('2026-12-31T10:00:00Z')); put('caches/probe.json', { version: '1' });
+  const set = (o) => put('userdata/settings.json', { providerInstances: { 'turned-off': { enabled: false } }, ...o }), x = fake({ kept: () => t3Kept(home) }), want = { project: 'p1', ai: 'codex', model: 'm1', effort: 'high', text: '--help "x" & y' }; x.pass = false;
+  for (const mode of [{}, { defaultRuntimeMode: 'full-access' }, { defaultRuntimeMode: 'auto-accept-edits' }]) { set(mode); await assert.rejects(x.t3.choices(), /set new chats to Auto/); }
+  set({ defaultRuntimeMode: 'auto', projectSettingsOverrides: { p2: { defaultRuntimeMode: 'full-access' } } });
+  const c = await x.t3.choices(); assert.deepEqual([c.projects.map((p) => p.id), c.ais.map((a) => a.id), c.ais[0].modes.map((m) => m.id)], [['p1'], ['codex'], ['auto']]);
+  await assert.rejects(x.t3.start({ ...want, mode: 'approval-required' }), /Pick the folder/); set({}); await assert.rejects(x.t3.start(want), /was changed/); assert.equal(x.begun, undefined);
+  set({ defaultRuntimeMode: 'auto' }); assert.equal(await x.t3.start(want), 'n');
+  assert.deepEqual(x.begun, { c: ['thread', 'start', '--provider', 'codex', '--model', 'm1', '--option', 'reasoningEffort=high', '--json', 'p1', '-'], input: '--help "x" & y' }); assert.equal(x.started, undefined);
 });
 test('T3: no choices sent means the standard ones; an empty or odd list means no Allow', () => {
   assert.deepEqual(allowed(undefined), { canAllow: true, always: 'acceptForSession' });

@@ -1,17 +1,17 @@
 // The real thing, end to end: a messy recorded class (made-up voices) goes in at real speed, exactly as the
 // glasses would send it. Real listener, real Hermes agents, throwaway folders. Uses a little of your Go plan.
-// node check-class.mjs [seconds] [kroko]
+// node check-class.mjs [seconds] [kroko] [folder with another room.wav and truth.json] [more settings, as JSON]
 import { fork } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const [limit = '999', listener = 'nemotron'] = process.argv.slice(2), here = import.meta.dirname, PORT = 3461, token = 'check-only-'.padEnd(64, '0');
-const from = join(here, 'docs/history/tests/messy-class'), wav = readFileSync(join(from, 'room.wav')), pcm = wav.subarray(wav.indexOf('data') + 8);
+const [limit = '999', listener = 'nemotron', folder = '', extra = '{}'] = process.argv.slice(2), here = import.meta.dirname, PORT = 3461, token = 'check-only-'.padEnd(64, '0');
+const from = folder || join(here, 'docs/history/tests/messy-class'), wav = readFileSync(join(from, 'room.wav')), pcm = wav.subarray(wav.indexOf('data') + 8);
 const truth = JSON.parse(readFileSync(join(from, 'truth.json'), 'utf8')).filter((t) => t.end < Number(limit));
 const home = mkdtempSync(join(tmpdir(), 'g2-class-')), vault = join(home, 'vault'), wait = (ms) => new Promise((r) => setTimeout(r, ms));
 mkdirSync(vault); mkdirSync(join(home, 'work'));
-writeFileSync(join(home, 'config.json'), JSON.stringify({ deviceId: 'laptop', deviceName: 'Laptop', port: PORT, token, cwd: join(home, 'work'), terminalUrl: 'http://127.0.0.1:9', vault, listener, speech: join(homedir(), '.g2-hub', 'speech') }));
+writeFileSync(join(home, 'config.json'), JSON.stringify({ deviceId: 'laptop', deviceName: 'Laptop', port: PORT, token, cwd: join(home, 'work'), terminalUrl: 'http://127.0.0.1:9', vault, listener, speech: join(homedir(), '.g2-hub', 'speech'), ...JSON.parse(extra) }));
 const relay = fork(join(here, 'relay.mjs'), [], { env: { ...process.env, G2_HUB_HOME: home }, stdio: 'inherit' });
 const call = async (path, body) => { const r = await fetch(`http://127.0.0.1:${PORT}${path}`, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}` }, body: Buffer.isBuffer(body) ? body : body && JSON.stringify(body) }); const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; };
 const words = (t) => t.toLowerCase().replace(/a t p/g, 'atp').replace(/[^a-z0-9' ]/g, ' ').split(/\s+/).filter((w) => w && !['um', 'uh', 'okay', 'so'].includes(w));

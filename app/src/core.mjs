@@ -144,7 +144,8 @@ function chatPage(s, at) {
 // What you picked last time, as far as T3 Code still offers it; otherwise its own first choice.
 function chosen(c, last) {
   const of = (all, id) => all.find((x) => x.id === id) ?? all[0], project = of(c.projects, last.folder), ai = of(c.ais.filter((x) => x.models.length), last.ai), model = ai && of(ai.models, last.model), levels = model?.effort;
-  return { project, ai, model, effort: levels && (levels.list.find((x) => x.id === last.effort) ?? levels.list.find((x) => x.id === levels.now) ?? levels.list[0]) };
+  const mode = ai?.modes?.find((x) => x.id === last.mode) ?? ai?.modes?.[0];
+  return { project, ai, model, mode, effort: levels && (levels.list.find((x) => x.id === last.effort) ?? levels.list.find((x) => x.id === levels.now) ?? levels.list[0]) };
 }
 // How freely a T3 Code session may act, as set in T3 Code.
 const MODES = { 'approval-required': 'asks first', 'auto-accept-edits': 'edits freely', auto: 'auto', 'full-access': 'never asks' };
@@ -314,16 +315,22 @@ function pageOf(s, d) {
   if (at.name === 'newchat') {
     const c = s.data[`choices:${at.device}`], title = 'New chat', to = { device: at.device, agent: at.agent };
     if (!c || typeof c === 'string') return { ...base, title, body: c || 'Loading...' };
-    const { project, ai, model, effort } = chosen(c, s.choice);
+    const { project, ai, model, effort, mode } = chosen(c, s.choice);
     if (!project || !model) return { ...base, title, body: project ? 'No AI is signed in, in T3 Code.' : 'No folders yet. Add one in T3 Code.' };
     const list = (kind, all, now, hint, name = (x) => x.name) => ({ title: kind, hint, rows: all.map((x) => ({ label: name(x), key: x.id, mark: x.id === now?.id ? 'now' : '', act: { do: 'choose', choice: { [kind.toLowerCase()]: x.id } } })) });
-    const fields = [list('AI', c.ais, ai, 'Each uses your own plan.'), list('Model', ai.models, model, 'Your favourites in T3 Code come first.'),
-      ...(effort ? [list('Effort', model.effort.list, effort, 'More effort is slower and uses more of your plan.')] : []), list('Folder', c.projects, project, 'The AI works in this folder.')];
+    // A long list starts short: the first ones and yours, then all of them.
+    const few = ai.models.length > 14 && !at.all, models = list('Model', few ? ai.models.filter((m, i) => i < 11 || m === model) : ai.models, model, 'Your favourites in T3 Code come first.');
+    if (few) models.rows.push({ label: `All ${ai.models.length} models`, act: { do: 'all' } });
+    const desks = s.devices.filter((x) => s.status[x.id]?.online && agentOf(s, x.id, 't3')?.ready), here = deviceOf(s, at.device);
+    const fields = [...(desks.length > 1 ? [{ title: 'Computer', hint: 'Its own folders and AIs.', rows: desks.map((x) => ({ label: x.name, key: x.id, mark: x.id === here.id ? 'now' : '', act: { do: 'desk', device: x.id } })), now: here }] : []),
+      list('AI', c.ais, ai, 'Each uses your own plan.'), models,
+      ...(effort ? [list('Effort', model.effort.list, effort, 'More effort is slower and uses more of your plan.')] : []), list('Folder', c.projects, project, 'The AI works in this folder.'),
+      ...(ai.modes?.length > 1 ? [list('Mode', ai.modes, mode, 'Auto asks you only when it is unsure.')] : [])];
     const field = fields.find((f) => f.title === at.field);
     if (field) return { ...base, title, about: field.title, items: field.rows, body: field.hint };
-    const draft = { project: project.id, ai: ai.id, model: model.id, ...(effort && { effort: effort.id }), label: [model.name, effort?.name].filter(Boolean).join(', ') };
+    const draft = { project: project.id, ai: ai.id, model: model.id, ...(effort && { effort: effort.id }), ...(mode && { mode: mode.id }), label: [model.name, effort?.name].filter(Boolean).join(', ') };
     // Each choice stands on the same line as its name.
-    return { ...base, title: 'New chat   auto', about: 'Tap, then say what to do', body: [ai, model, effort, project].filter(Boolean).map((x) => pxTruncate(x.name, ROOM[s.layout].width)).join('\n'),
+    return { ...base, title: `New chat   ${mode ? MODES[mode.id] : 'auto'}`, about: 'Tap, then say what to do', body: [desks.length > 1 && here, ai, model, effort, project, ai.modes?.length > 1 && mode].filter(Boolean).map((x) => pxTruncate(x.name, ROOM[s.layout].width)).join('\n'),
       items: [{ label: 'Talk', act: { ...go('chat', { ...to, page: 0, draft }), talk: true } }, ...fields.map((f) => ({ label: f.title, act: go('newchat', { ...to, field: f.title, key: f.rows.find((r) => r.mark)?.key }) }))] };
   }
   if (at.name === 'liveview') return { ...base, ...livePage(s, at) };
@@ -653,6 +660,9 @@ export function update(s, e) {
   if (a.do === 'go' && a.talk && !s.status[at.device]?.voice) return { ...moved({ stack: s.stack.concat(a.to), talk: { phase: 'starting', text: '' } }), effect: { do: 'talk', what: 'start', device: at.device, agent: at.agent } };
   if (a.do === 'go') return { ...moved({ stack: s.stack.concat(a.to), ...(a.load?.do === 'new' && emptied(a.load)), ...(a.load?.what === 'start' && { subs: true, dark: null }) }), effect: a.load ?? null };
   if (a.do === 'model') return { ...moved({ model: a.model, stack: s.stack.slice(0, s.stack.findLastIndex((x) => x.name === 'chat') + 1 || -1) }), effect: { do: 'save', model: a.model } };
+  if (a.do === 'all') return moved({ stack: top({ all: true, pick: undefined, key: chosen(s.data[`choices:${at.device}`], s.choice).model?.id }) });
+  // Another computer: the same page, with what that one has.
+  if (a.do === 'desk') return { ...moved({ stack: [...s.stack.slice(0, -2), { ...s.stack.at(-2), device: a.device }] }), effect: { do: 'choices', device: a.device } };
   if (a.do === 'choose') { const choice = { ...s.choice, ...a.choice }; return { ...moved({ choice, stack: s.stack.slice(0, -1) }), effect: { do: 'save', choice } }; }
   if (a.do === 'open' || a.do === 'send' || a.do === 'new') return { ...moved({ stack: toChat(s, a) }), effect: a.do === 'send' && a.agent === 'ask' && noteOpen(s) ? { ...a, note: noteOpen(s).id } : a };
   if (a.do === 'page') return moved({ stack: top({ pick: 0, key: undefined, page: at.name !== 'approve' ? (at.page + 1) % a.count : Math.min(at.page + 1, a.count - 1) }) });

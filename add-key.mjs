@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { hermesCommand } from './hermes.mjs';
+import { hermesCommand, hermesProfiles } from './hermes.mjs';
 import { readUsage } from './plan.mjs';
 
 const NAME = 'OPENCODE_GO_API_KEY';
@@ -40,6 +40,6 @@ export async function addKey({ profiles, ask, check, say = console.log }) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   // Asks how much of the plan is used: that needs a good key and costs nothing.
   const check = () => new Promise((r) => execFile(hermesCommand(), ['-p', 'answer', 'usage', '--json'], { windowsHide: true, timeout: 60_000 }, (e, out) => { try { r(!e && !!readUsage(out)); } catch { r(false); } }));
-  const ok = await addKey({ profiles: join(process.env.LOCALAPPDATA ?? '', 'hermes', 'profiles'), ask: () => hidden('Paste your OpenCode Go key (it stays invisible) and press Enter: '), check });
+  const ok = await addKey({ profiles: hermesProfiles(), ask: () => hidden('Paste your OpenCode Go key (it stays invisible) and press Enter: '), check });
   process.exitCode = ok ? 0 : 1;
 }

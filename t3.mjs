@@ -3,7 +3,7 @@
 // Allow, Deny and starting a new chat need a pass the user made (see docs/PLAN.md). It never changes a T3 setting.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Refuse } from './refuse.mjs';
@@ -38,6 +38,35 @@ export async function t3Projects(home) {
     const db = new DatabaseSync(join(home, 'userdata', 'statev2.sqlite'), { readOnly: true });
     try { return db.prepare('select project_id as id, title from projection_projects where deleted_at is null and archived_at is null order by updated_at desc limit 12').all(); } finally { db.close(); }
   } catch { throw new Refuse(502, 'Could not read the T3 Code projects. An update may have changed them.'); }
+}
+
+// The AIs, models and efforts, best first. Every AI has its own name for how hard it thinks.
+const EFFORTS = ['reasoningEffort', 'effort', 'variant', 'thought_level', 'reasoning_effort', 'reasoning'];
+// How freely a new chat may act. Never "full access" from the glasses; an AI that has no auto asks first.
+const HOW = [{ id: 'auto', name: 'Auto' }, { id: 'approval-required', name: 'Asks first' }];
+export function offers(providers, favorites = []) {
+  const liked = new Set((favorites ?? []).map((f) => `${f.provider ?? f.instanceId}:${f.model}`));
+  return providers.filter((p) => p.enabled && p.installed && p.auth?.status !== 'unauthenticated' && p.models?.length).map((p) => {
+    const rank = (m) => (liked.has(`${p.instanceId}:${m.slug}`) ? 0 : m.isDefault ? 1 : /\bgo$/i.test(m.subProvider ?? '') ? 2 : 3); // the paid OpenCode plan before the others
+    return {
+      id: p.instanceId, name: p.displayName || p.instanceId, modes: HOW.filter((h) => !p.supportedRuntimeModes || p.supportedRuntimeModes.includes(h.id)),
+      models: p.models.filter((m) => !m.isHidden).map((m, i) => ({ m, at: rank(m) * 1000 + i })).sort((x, y) => x.at - y.at).slice(0, 90).map(({ m }) => {
+        const all = (m.capabilities?.optionDescriptors ?? []).filter((o) => o.type === 'select'), e = EFFORTS.map((id) => all.find((o) => o.id === id)).find(Boolean);
+        return { id: m.slug, name: m.name || m.slug, effort: e?.options?.length ? { id: e.id, now: e.currentValue ?? e.options.find((o) => o.isDefault)?.id ?? '', list: e.options.slice(0, 12).map((o) => ({ id: o.id, name: o.label || o.id })) } : null };
+      }),
+    };
+  }).filter((p) => p.modes.length);
+}
+// Without the pass: the same list from the files T3 Code keeps, and the way of working it gives every new chat.
+// Its start command cannot be told one, and with nothing set T3 Code takes "full access" (ran on 2026-12-31, 0.1.16).
+export function t3Kept(home) {
+  const read = (...f) => { try { return JSON.parse(readFileSync(join(home, ...f), 'utf8')); } catch { return {}; } };
+  const set = read('userdata', 'settings.json');
+  let files = []; try { files = readdirSync(join(home, 'caches')).filter((f) => f.endsWith('.json')); } catch { /* none yet */ }
+  const list = files.map((f) => ({ ...read('caches', f), instanceId: f.slice(0, -5) })).filter((p) => Array.isArray(p.models) && set.providerInstances?.[p.instanceId]?.enabled !== false);
+  // T3 Code looks at all of them together. One it has not looked at for a day longer than the rest was removed.
+  const seen = (p) => Date.parse(p.checkedAt) || 0, last = Math.max(0, ...list.map(seen));
+  return { ais: offers(list.filter((p) => last - seen(p) < 86_400_000), read('userdata', 'client-settings.json').favorites), modeIn: (project) => set.projectSettingsOverrides?.[project]?.defaultRuntimeMode ?? set.defaultRuntimeMode ?? 'full-access' };
 }
 
 const runtime = (home) => JSON.parse(readFileSync(join(home, 'userdata', 'server-runtime.json'), 'utf8'));
@@ -91,14 +120,7 @@ export function t3Desk({ home, pass, waitMs = 8000 }) {
     // The AIs, models and efforts T3 Code itself offers right now.
     async ais() {
       const { providers = [], settings = {} } = await ask('server.getConfig', {});
-      const liked = new Set((settings.favorites ?? []).map((f) => `${f.provider ?? f.instanceId}:${f.model}`));
-      return providers.filter((p) => p.enabled && p.installed && p.models?.length).map((p) => ({
-        id: p.instanceId, name: p.displayName || p.instanceId,
-        models: p.models.filter((m) => !m.isHidden).map((m, i) => ({ m, rank: (liked.has(`${p.instanceId}:${m.slug}`) ? 0 : m.isDefault ? 1 : 2) * 1000 + i })).sort((x, y) => x.rank - y.rank).slice(0, 18).map(({ m }) => {
-          const e = (m.capabilities?.optionDescriptors ?? []).find((o) => o.type === 'select' && ['reasoningEffort', 'effort', 'variant'].includes(o.id));
-          return { id: m.slug, name: m.name || m.slug, effort: e?.options?.length ? { id: e.id, now: e.currentValue ?? e.options.find((o) => o.isDefault)?.id ?? '', list: e.options.slice(0, 12).map((o) => ({ id: o.id, name: o.label || o.id })) } : null };
-        }),
-      }));
+      return offers(providers, settings.favorites);
     },
     async start({ project, ai, model, effort, text, mode }) {
       const threadId = `thread:${randomUUID()}`, modelSelection = { instanceId: ai, model, ...(effort && { options: [effort] }) };
@@ -114,7 +136,7 @@ export function t3Running(home) {
 }
 
 export function createT3({
-  home = join(homedir(), '.t3'), pass = () => '', run = t3Program({ home }), desk = t3Desk({ home, pass }), projects = () => t3Projects(home), running = () => t3Running(home),
+  home = join(homedir(), '.t3'), pass = () => '', run = t3Program({ home }), desk = t3Desk({ home, pass }), projects = () => t3Projects(home), kept = () => t3Kept(home), running = () => t3Running(home),
   busyMs = 2500, quietMs = 15_000, lostMs = 60_000,
 } = {}) {
   const known = new Map(); // only sessions T3 Code listed can be opened
@@ -192,24 +214,34 @@ export function createT3({
     // What a new chat can be started with.
     async choices() {
       needed();
-      if (!desk.ready()) throw new Refuse(409, 'To start chats from the glasses, double-click Connect T3 in the G2 Hub folder on this computer, once.');
-      const [folders, ais] = await Promise.all([projects(), desk.ais()]);
-      offered = { projects: folders.map((p) => ({ id: p.id, name: p.title })), ais };
+      const folders = await projects(), own = !desk.ready() && kept(), all = folders.map((p) => ({ id: p.id, name: p.title }));
+      if (!own) { offered = { projects: all, ais: await desk.ais() }; return offered; }
+      const ok = all.filter((p) => HOW.some((h) => h.id === own.modeIn(p.id)));
+      if (all.length && !ok.length) throw new Refuse(409, 'In T3 Code on this computer, open Settings and set new chats to Auto. Now they would start with full access, without asking.');
+      const mode = ok.length ? own.modeIn(ok[0].id) : 'auto';
+      offered = { projects: ok.filter((p) => own.modeIn(p.id) === mode), ais: own.ais.map((a) => ({ ...a, modes: a.modes.filter((m) => m.id === mode) })).filter((a) => a.modes.length) };
       return offered;
     },
-    // Only what was offered can be started. T3's own "auto" mode: it asks when it is unsure.
-    async start({ project, ai, model, effort, text }) {
+    // Only what was offered can be started. Auto unless you chose otherwise: it asks when it is unsure.
+    async start({ project, ai, model, effort, mode, text }) {
       needed();
       if (sending) throw new Refuse(409, 'Your last message is still being sent.');
-      const folder = offered?.projects.find((p) => p.id === project), m = offered?.ais.find((a) => a.id === ai)?.models.find((x) => x.id === model);
+      const folder = offered?.projects.find((p) => p.id === project), who = offered?.ais.find((a) => a.id === ai), m = who?.models.find((x) => x.id === model), way = mode ? who?.modes.find((x) => x.id === mode)?.id : who?.modes?.[0]?.id;
       const level = effort && m?.effort?.list.find((e) => e.id === effort);
-      if (!folder || !m || (effort && !level)) throw new Refuse(400, 'Pick the folder and the AI again.');
+      if (!folder || !m || !way || (effort && !level)) throw new Refuse(400, 'Pick the folder and the AI again.');
       sending = true;
       try {
-        const id = await desk.start({ project, ai, model, text, mode: 'auto', ...(level && { effort: { id: m.effort.id, value: level.id } }) });
+        const pick = level && { id: m.effort.id, value: level.id };
+        let id;
+        if (desk.ready()) id = await desk.start({ project, ai, model, text, mode: way, ...(pick && { effort: pick }) });
+        else {
+          // Looked at again right now: it may have been changed in T3 Code since the page opened.
+          if (kept().modeIn(project) !== way) throw new Refuse(409, 'T3 Code was changed. Open New chat again.');
+          id = (await run(['thread', 'start', '--provider', ai, '--model', model, ...(pick ? ['--option', `${pick.id}=${pick.value}`] : []), '--json', project, '-'], text)).threadId;
+        }
         const title = text.replace(/\s+/g, ' ').slice(0, 60);
         known.set(id, { id, title, folder: folder.name });
-        open = { id, title, folder: folder.name, mode: 'auto', view: { ...blank, status: 'busy', asked: text }, sent: { first: true, at: Date.now() }, looking: null, lost: '', at: Date.now(), turn: 0 };
+        open = { id, title, folder: folder.name, mode: way, view: { ...blank, status: 'busy', asked: text }, sent: { first: true, at: Date.now() }, looking: null, lost: '', at: Date.now(), turn: 0 };
         return id;
       } finally { sending = false; }
     },

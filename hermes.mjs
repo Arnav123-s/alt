@@ -2,6 +2,7 @@
 // computer, with no key and no open port. Several conversations stay open and take turns.
 import { spawn, spawnSync, execFile } from 'node:child_process';
 import { lstatSync, mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 // The command that belongs to the Hermes app. An older install can come first on PATH and no longer start (the HP, 2026-12-30).
@@ -10,6 +11,9 @@ export function hermesCommand(local = process.env.LOCALAPPDATA ?? '') {
   const own = join(local, 'Microsoft', 'WindowsApps', 'hermes.exe');
   try { lstatSync(own); return own; } catch { return 'hermes'; }
 }
+
+// Where Hermes keeps its helpers: on Windows in the app folder, on Linux in the home folder.
+export const hermesProfiles = (win = process.platform === 'win32') => (win ? join(process.env.LOCALAPPDATA ?? homedir(), 'hermes', 'profiles') : join(homedir(), '.hermes', 'profiles'));
 
 const plainKill = (p) => { if (p.exitCode === null) { if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(p.pid), '/T', '/F'], { windowsHide: true }); else p.kill(); } };
 
