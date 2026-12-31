@@ -271,6 +271,8 @@ const quickest = (id, ms) => { times[id] = [...(times[id] ?? []).slice(-7), Math
 const BUSY = ['chat', 'chatmenu', 'sessions', 'newchat', 'approvals', 'approve', 'tools', 'code'], SLOW_MS = 5000;
 let polled = 0, told = false;
 const steady = createSteady();
+// The computer in use is remembered, so a page that starts again goes on with the same one.
+function keepUsing() { if (JSON.stringify(state.using) === JSON.stringify(saved.using ?? {})) return; saved.using = state.using; bridge.setLocalStorage(KEY, JSON.stringify(saved)); }
 const eager = () => BUSY.includes(screen(state).name) || Date.now() - touched < 10_000 || (mic && Date.now() - mic.reached > 2000) || state.devices.some((d) => state.status[d.id]?.agents?.some((a) => a.status === 'busy' || a.approval));
 async function poll() {
   if (polling) return;
@@ -285,7 +287,7 @@ async function poll() {
     if (value.online && !told) { told = true; const at = screen(state).name; call(d, '/api/page', { deviceId: d.id, at: at === 'chat' ? 'ask' : at === 'map' ? 'map' : /^live/.test(at) ? 'listen' : '' }).catch(() => {}); }
     render();
   }));
-  polling = false;
+  keepUsing(); polling = false;
 }
 // Live listening. Each reply to a piece of sound also brings the newest words.
 const me = crypto.randomUUID();

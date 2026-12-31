@@ -14,7 +14,7 @@ export const GRACE_MS = 700, HALT_MS = 3000, ALLOW_MS = 1500, FRESH_S = 30, LOOK
 export const start = (settings, now = 0) => ({
   layout: settings.layout === 'phone' ? 'phone' : 'laptop',
   devices: settings.devices, prompts: settings.prompts,
-  device: settings.devices.some((d) => d.id === settings.device) ? settings.device : '', using: {}, // '' picks a computer by itself
+  device: settings.devices.some((d) => d.id === settings.device) ? settings.device : '', using: settings.using && typeof settings.using === 'object' ? settings.using : {}, slow: {}, // '' picks a computer by itself
   hey: settings.hey === true, dark: null, name: NAMES.includes(settings.name) ? settings.name : NAMES[0], awake: false, hears: null, due: null, wait: null, waits: 0,
   subs: true, choice: settings.choice ?? {}, by: WAYS.includes(settings.by) ? settings.by : 'walk', avoid: AVOID.includes(settings.avoid) ? settings.avoid : 'nothing', side: SIDES.includes(settings.side) ? settings.side : SIDES[0], places: named(settings.places), priv: settings.priv === true, bare: false, browse: settings.browse === true, plain: settings.plain === true, model: typeof settings.model === 'string' ? settings.model : undefined, miles: !!settings.miles, nav: null, here: null, hereAt: 0, hereOld: false, clock: '', battery: null, status: {}, data: {}, seen: {}, talk: null, stack: [{ name: 'home' }], note: '', since: now, revision: 0,
 });
@@ -178,15 +178,20 @@ function openListen(s, d) {
 
 // The current screen as plain data: a title, a list to choose from, and text.
 // Which computer does a job (talk, ask or maps): the one already listening, then the one you chose, then the quickest
-// that can do it. The one in use keeps the job unless another is clearly quicker, so it never hops back and forth.
+// that can do it. From then on that one keeps the job, also after the phone started the page again (the user, 2026-12-31: "only switch
+// on unreachability or bad connection"): the other one would have to wake its listener and its AI first. It moves only when this one is
+// off, cannot do it, or answered really slowly five times in a row while another does not.
 const able = (s, d, job) => !!s.status[d.id]?.online && s.status[d.id].can?.[job] !== false;
-const QUICKER_MS = 80;
+const BAD_MS = 1500, BAD_TIMES = 5, bad = (s, d) => (s.slow[d.id] ?? 0) >= BAD_TIMES;
 export function best(s, job) {
   const busy = job === 'talk' && s.devices.find((d) => s.status[d.id]?.online && s.data[`live:${d.id}`]?.live?.on), yours = deviceOf(s, s.device);
   if (busy) return busy;
   if (yours && (!s.status[yours.id] || able(s, yours, job))) return yours;
   const real = s.devices.filter((d) => d.url), can = real.filter((d) => able(s, d, job)), on = real.filter((d) => s.status[d.id]?.online);
-  const late = (d) => (s.status[d.id].ms ?? 0) + (d.id === s.using[job] ? 0 : QUICKER_MS);
+  // One computer for everything: Ask and Maps go where Listen is, unless that one cannot do them.
+  const holds = (d) => d && (!s.status[d.id] || (able(s, d, job) && (!bad(s, d) || !can.some((x) => !bad(s, x))))), kept = [s.using.talk, s.using[job]].map((id) => real.find((d) => d.id === id)).find(holds);
+  if (kept) return kept;
+  const late = (d) => (s.status[d.id].ms ?? 0) + (bad(s, d) ? 1e6 : 0);
   return (can.length ? can : yours && on.includes(yours) ? [yours] : on).toSorted((a, b) => late(a) - late(b))[0] ?? yours ?? real[0] ?? s.devices[0];
 }
 export function view(s) {
@@ -514,8 +519,10 @@ export function update(s, e) {
   const moved = (next) => ({ state: { ...s, note: '', ...next, since: e.now, revision: s.revision + 1 }, effect: null });
   const same = { state: s, effect: null };
   if (e.type === 'status') {
-    const next = { ...s, status: { ...s.status, [e.device]: e.value } };
-    return { state: { ...next, using: { talk: best(next, 'talk').id, ask: best(next, 'ask').id, maps: best(next, 'maps').id } }, effect: null };
+    const late = e.value.online && e.value.ms > BAD_MS, next = { ...s, status: { ...s.status, [e.device]: e.value }, slow: { ...s.slow, [e.device]: late ? (s.slow[e.device] ?? 0) + 1 : 0 } };
+    // The first choice waits until every computer was looked at once, so it is not just the one that spoke first.
+    if (!Object.keys(s.using).length && s.devices.some((d) => d.url && !next.status[d.id])) return { state: next, effect: null };
+    return { state: { ...next, using: ['talk', 'ask', 'maps'].reduce((using, job) => ({ ...using, [job]: best({ ...next, using }, job).id }), s.using) }, effect: null };
   }
   // The computer that was listening went away and another took over: every open page follows it.
   if (e.type === 'moved') return { state: { ...s, revision: s.revision + 1, stack: s.stack.map((x) => (/^live/.test(x.name) && x.device === e.from ? { ...x, device: e.to } : x)), data: { ...s.data, [`live:${e.from}`]: undefined, [`live:${e.to}`]: e.value } }, effect: null };

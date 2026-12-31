@@ -327,16 +327,32 @@ test('a fresh app starts on a computer that is set up, not just the first in the
 });
 const says = (ms, can = {}) => ({ online: true, ms, can: { talk: true, ask: true, maps: true, ...can }, agents: [ai({ id: 'ask', name: 'Ask', quick: true })] });
 const hear = (s, device, value) => update(s, { type: 'status', device, value }).state;
-test('automatic: the quickest computer that can do the job gets it, and it does not hop', () => {
-  let s = hear(hear(start({ devices, prompts: [] }), 'laptop', says(300)), 'pc2', says(40));
-  assert.equal(best(s, 'talk').id, 'pc2', 'clearly quicker wins'); assert.equal(best(s, 'maps').id, 'pc2');
-  for (const ms of [20, 60, 90, 45]) { s = hear(s, 'laptop', says(ms)); assert.equal(best(s, 'talk').id, 'pc2', `a small difference (${ms} ms) changes nothing`); }
-  s = hear(hear(s, 'pc2', says(400)), 'laptop', says(30)); assert.equal(best(s, 'talk').id, 'laptop', 'a big one does');
-  s = hear(s, 'laptop', { online: false }); assert.equal(best(s, 'talk').id, 'pc2', 'gone: the other takes over');
+test('automatic: the first choice is the quickest one, and then it stays there: speed alone never moves it', () => {
+  let s = hear(hear(start({ devices: devices.slice(0, 2), prompts: [] }), 'laptop', says(300)), 'pc2', says(40));
+  assert.equal(best(s, 'talk').id, 'pc2', 'the quickest, though the other one answered first'); assert.equal(best(s, 'maps').id, 'pc2');
+  for (const ms of [400, 900, 60, 700]) { s = hear(hear(s, 'pc2', says(ms)), 'laptop', says(5)); assert.equal(best(s, 'talk').id, 'pc2', `it stays, also at ${ms} ms`); }
+  s = hear(s, 'pc2', { online: false }); assert.equal(best(s, 'talk').id, 'laptop', 'gone: the other takes over');
+  s = hear(s, 'pc2', says(1)); assert.equal(best(s, 'talk').id, 'laptop', 'and keeps it: no hopping back');
+});
+test('automatic: a connection that is really bad for a while does move it, one slow moment does not', () => {
+  let s = hear(hear(start({ devices: devices.slice(0, 2), prompts: [] }), 'laptop', says(20)), 'pc2', says(200)); assert.equal(best(s, 'ask').id, 'laptop');
+  for (let i = 0; i < 4; i++) s = hear(s, 'laptop', says(2500)); assert.equal(best(s, 'ask').id, 'laptop'); s = hear(s, 'laptop', says(100)); for (let i = 0; i < 4; i++) s = hear(s, 'laptop', says(2500)); assert.equal(best(s, 'ask').id, 'laptop', 'the count starts again');
+  s = hear(s, 'laptop', says(2500)); assert.equal(best(s, 'ask').id, 'pc2', 'five in a row'); for (let i = 0; i < 6; i++) s = hear(s, 'pc2', says(3000)); assert.equal(best(s, 'ask').id, 'pc2', 'both bad: moving helps nobody');
+});
+test('automatic: one computer for everything, and all of it moves together', () => {
+  const all = (s) => ['talk', 'ask', 'maps'].map((j) => best(s, j).id).join(' ');
+  let s = hear(hear(start({ devices: devices.slice(0, 2), prompts: [], using: { talk: 'laptop', ask: 'pc2', maps: 'pc2' } }), 'laptop', says(200)), 'pc2', says(10)); assert.equal(all(s), 'laptop laptop laptop');
+  s = hear(s, 'laptop', { online: false }); assert.equal(all(s), 'pc2 pc2 pc2'); s = hear(s, 'laptop', says(5)); assert.equal(all(s), 'pc2 pc2 pc2');
+});
+test('automatic: after the phone starts the page again it is still the same computer, even if the other answers first', () => {
+  let s = start({ devices: devices.slice(0, 2), prompts: [], using: { talk: 'pc2', ask: 'pc2', maps: 'gone' } }); assert.equal(best(s, 'talk').id, 'pc2', 'before any answer');
+  s = hear(s, 'laptop', says(5)); assert.equal(best(s, 'talk').id, 'pc2'); s = hear(s, 'pc2', says(500)); assert.deepEqual([best(s, 'talk').id, best(s, 'ask').id], ['pc2', 'pc2']);
+  assert.equal(best(start({ devices: devices.slice(0, 2), using: 'x' }), 'talk').id, 'laptop', 'nonsense is ignored');
 });
 test('automatic: on is not the same as able, for each job apart', () => {
   const s = hear(hear(start({ devices, prompts: [] }), 'laptop', says(300)), 'pc2', says(10, { talk: false, ask: false }));
-  assert.deepEqual(['talk', 'ask', 'maps'].map((j) => best(s, j).id), ['laptop', 'laptop', 'pc2']);
+  assert.deepEqual(['talk', 'ask', 'maps'].map((j) => best(s, j).id), ['laptop', 'laptop', 'laptop'], 'Maps stays with the rest, though the other is quicker');
+  const other = hear(s, 'laptop', says(300, { maps: false })); assert.equal(best(other, 'maps').id, 'pc2', 'only what it cannot do goes to the other'); assert.equal(best(other, 'talk').id, 'laptop');
   assert.equal(tap(s, 'Ask').effect?.device ?? screen(tap(s, 'Ask').state).device, 'laptop');
   const mine = { ...s, device: 'pc2' }; assert.equal(best(mine, 'maps').id, 'pc2'); assert.equal(best(mine, 'talk').id, 'laptop', 'your pick cannot, so one that can does');
 });
