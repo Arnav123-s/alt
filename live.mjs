@@ -215,6 +215,8 @@ export function createLive({
 
   return {
     view: () => ({ live: view(), setup: ready() }),
+    // The app was opened: waking takes 15 to 30 seconds, so begin before you tap Listen. It rests again if you do not.
+    async warm() { if (s?.on || ready()) return; await answerer.warm(); if (!s?.on) answerer.rest?.(); },
     start({ client, name, demo: isDemo = false, keep = true }) {
       if (!client) throw new Refuse(400, 'Missing screen name.');
       if (s?.on) throw new Refuse(409, 'Already listening.');

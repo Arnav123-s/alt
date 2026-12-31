@@ -333,7 +333,11 @@ export function createRelay({
     routes['GET /api/drawing'] = async (body, query) => ({ svg: which({ deviceId: query.get('deviceId'), agent: query.get('agent') }).drawing() });
   }
   // The phone (re)started the page, and where it went on. Never what was on it.
-  routes['POST /api/page'] = async (body) => { here(body.deviceId); console.log(`page: opened${['ask', 'listen', 'map'].includes(body.at) ? `, back in ${body.at}` : ''}`); return {}; };
+  routes['POST /api/page'] = async (body) => { here(body.deviceId); if (!body.again) console.log(`page: opened${['ask', 'listen', 'map'].includes(body.at) ? `, back in ${body.at}` : ''}`);
+    // Waking an AI takes 15 to 30 seconds, so it starts now, one after the other. Coming back to a map needs none.
+    if (body.at !== 'map' && !live?.view().live?.on) Promise.resolve(ask?.warm(body.model)).then(() => live?.warm?.()).catch(() => {});
+    return {};
+  };
   // What each use costs the glasses: only times and percentages.
   routes['POST /api/battery'] = async (body) => {
     here(body.deviceId);

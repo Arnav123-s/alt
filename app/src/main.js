@@ -1,5 +1,5 @@
 import { AppLocationAccuracy, AudioInputSource, ImageRawDataUpdate, waitForEvenAppBridge, CreateStartUpPageContainer, RebuildPageContainer, TextContainerUpgrade } from '@evenrealities/even_hub_sdk';
-import { best, start, view, update, screen, peek } from './core.mjs';
+import { bad, best, start, view, update, screen, peek } from './core.mjs';
 import { draw } from './draw.mjs';
 import { tilesOf, tilesOfPage } from './picture.js';
 import { apart, pointAt, prepare } from './nav.mjs';
@@ -10,7 +10,7 @@ import { createMaps } from './mapsource.mjs'; import { browser, createWeb } from
 import { hidden } from './place.mjs';
 import { byPrivate, cornered } from './private.mjs';
 import { createSender } from './sound.mjs';
-import { createSteady, deaf, placeAgain, placeNow } from './steady.mjs';
+import { createSpeed, createSteady, deaf, placeAgain, placeNow } from './steady.mjs';
 import settings from '../settings.json';
 
 const KEY = 'g2hub';
@@ -264,13 +264,10 @@ async function call(device, path, body, wait = body ? 45000 : 6000) {
   if (!r.ok) throw new Error(j.error);
   return j;
 }
-// How fast each computer answers from where you are now: the best of its last eight answers, so one slow moment changes nothing.
-const times = {};
-const quickest = (id, ms) => { times[id] = [...(times[id] ?? []).slice(-7), Math.round(ms)]; return Math.min(...times[id]); };
 // Every second while something can change under your eyes; otherwise every 5 seconds, so the phone can rest in between.
 const BUSY = ['chat', 'chatmenu', 'sessions', 'newchat', 'approvals', 'approve', 'tools', 'code'], SLOW_MS = 5000;
-let polled = 0, told = false;
-const steady = createSteady();
+let polled = 0, told = {}; const AWAKE_MS = 9 * 60_000;
+const steady = createSteady(), speed = createSpeed();
 // The computer in use is remembered, so a page that starts again goes on with the same one.
 function keepUsing() { if (JSON.stringify(state.using) === JSON.stringify(saved.using ?? {})) return; saved.using = state.using; bridge.setLocalStorage(KEY, JSON.stringify(saved)); }
 const eager = () => BUSY.includes(screen(state).name) || Date.now() - touched < 10_000 || (mic && Date.now() - mic.reached > 2000) || state.devices.some((d) => state.status[d.id]?.agents?.some((a) => a.status === 'busy' || a.approval));
@@ -281,13 +278,17 @@ async function poll() {
     let value = { online: false };
     const asked = performance.now();
     try { const j = await call(d, '/api/state'); if (j.deviceId === d.id) able[d.id] = { first: j.can?.private ?? 0, at: Date.now() };
-      if (j.deviceId === d.id) value = { online: true, ...j, ms: quickest(d.id, performance.now() - asked) }; } catch { /* shown as off */ }
+      if (j.deviceId === d.id) value = { online: true, ...j, took: performance.now() - asked, ms: speed(d.id, performance.now() - asked) }; } catch { /* shown as off */ }
     state = update(state, { type: 'status', device: d.id, value: steady(d.id, value, state.status[d.id]) }).state;
-    // The computer writes down that the page was opened, so a page that keeps being closed can be found.
-    if (value.online && !told) { told = true; const at = screen(state).name; call(d, '/api/page', { deviceId: d.id, at: at === 'chat' ? 'ask' : at === 'map' ? 'map' : /^live/.test(at) ? 'listen' : '' }).catch(() => {}); }
     render();
   }));
   keepUsing(); polling = false;
+  // The computer in use writes down that the page was opened (one that keeps being closed can be found), and wakes its AIs. After a
+  // long break they sleep again, so your first tap wakes them once more.
+  const use = best(state, 'ask'), at = screen(state).name, before = told[use.id];
+  if (!state.status[use.id]?.online || (before && (at === 'map' || Date.now() - before < AWAKE_MS || Date.now() - touched > 10_000))) return;
+  told[use.id] = at === 'map' ? 1 : Date.now(); // on a map nothing was woken yet
+  call(use, '/api/page', { deviceId: use.id, model: state.model, again: !!before, at: at === 'chat' ? 'ask' : at === 'map' ? 'map' : /^live/.test(at) ? 'listen' : '' }).catch(() => {});
 }
 // Live listening. Each reply to a piece of sound also brings the newest words.
 const me = crypto.randomUUID();
@@ -437,7 +438,7 @@ let moving = false, left = null;
 async function moveTalk() {
   // The one we left is back: let it finish its part of the note now.
   if (left && state.status[left.id]?.online && mic?.device !== left) { const back = left; left = null; call(back, '/api/live/stop', { deviceId: back.id, client: me }).catch(() => {}); }
-  if (moving || mic?.kind !== 'live' || mic.rest || state.status[mic.device.id]?.online !== false || Date.now() - mic.reached < GONE_MS) return;
+  if (moving || mic?.kind !== 'live' || mic.rest || (state.status[mic.device.id]?.online !== false && !bad(state, mic.device)) || Date.now() - mic.reached < GONE_MS) return;
   const from = mic.device, was = state.data[`live:${from.id}`]?.live, to = state.devices.find((d) => d.id !== from.id && state.status[d.id]?.online && state.status[d.id].can?.talk);
   if (!to) return;
   moving = true;

@@ -1,14 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { draw } from './draw.mjs';
-import { screen, start, update, view } from './core.mjs';
-import { createSteady, deaf, KEEP_MS, placeAgain, placeNow } from './steady.mjs';
+import { best, screen, start, update, view } from './core.mjs';
+import { createSpeed, createSteady, deaf, KEEP_MS, placeAgain, placeNow } from './steady.mjs';
 const devices = [{ id: 'laptop', name: 'Laptop', url: 'x' }], ask = (o) => ({ id: 'ask', name: 'Ask', chat: true, quick: true, ready: true, status: 'idle', asked: '', reply: '', error: '', tool: '', approval: null, ...o });
 const chat = (o, more = {}) => { let s = start({ devices, ...more }); if (o) s = update(s, { type: 'status', device: 'laptop', value: { online: true, agents: [ask(o)] } }).state; return update(s, { type: 'reopen', stack: placeAgain({ device: 'laptop', agent: 'ask', since: 0 }, devices, 5), now: 5 }).state; };
 
 test('one or two missed looks change nothing; three in a row mean off; one answer starts the count again', () => {
   const f = createSteady(), was = { online: true, agents: [] }, no = { online: false }; assert.equal(f('a', no, undefined), no, 'never seen: off at once'); f('a', was, no);
-  assert.deepEqual([f('a', no, was), f('a', no, was), f('a', was, was), f('a', no, was), f('a', no, was), f('a', no, was)], [was, was, was, was, was, no]);
+  const kept = { ...was, took: Infinity }; assert.deepEqual([f('a', no, was), f('a', no, was), f('a', was, was), f('a', no, was), f('a', no, was), f('a', no, was)], [kept, kept, was, kept, kept, no]);
+});
+test('a really bad line, late or lost, moves the work after five looks, through the same steps the app takes', () => {
+  const two = [...devices, { id: 'pc2', name: 'HP', url: 'y' }], can = { talk: true, ask: true, maps: true }, steady = createSteady(), speed = createSpeed(); let s = start({ devices: two });
+  const look = (id, took) => { const value = took === null ? { online: false } : { online: true, can, agents: [], took, ms: speed(id, took) }; s = update(s, { type: 'status', device: id, value: steady(id, value, s.status[id]) }).state; };
+  for (let i = 0; i < 8; i++) { look('laptop', 40); look('pc2', 90); } assert.equal(best(s, 'talk').id, 'laptop');
+  for (const x of [4000, null, null]) look('laptop', x); look('laptop', 60); for (const x of [null, 3000, null, 5000]) look('laptop', x); assert.equal(best(s, 'talk').id, 'laptop', 'a good look in between starts the count again');
+  look('laptop', 2000); assert.equal(best(s, 'talk').id, 'pc2', 'never off for three looks, but no use either');
 });
 test('the phone starts the page again in the middle of Ask: you are back in the chat, and it never says off before it has looked', () => {
   assert.deepEqual(placeNow([{ name: 'home' }, { name: 'chat', device: 'laptop', agent: 'ask', page: 2 }, { name: 'askdo' }], 7), { device: 'laptop', agent: 'ask', since: 7 }); assert.equal(placeNow([{ name: 'home' }], 7), null); assert.equal(placeNow([{ name: 'chat', device: 'laptop', agent: 't3' }], 7), null);

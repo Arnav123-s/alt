@@ -112,3 +112,8 @@ test('Hermes: slow to open a new conversation while another is speaking is not f
 test('Hermes: warm says whether it is really awake', async (t) => {
   let n = 0; const { h } = rig(t, { startMs: 900, run: () => spawn(process.execPath, ['-e', n++ ? FAKE : DEAF], { stdio: ['pipe', 'pipe', 'inherit'] }) }); assert.equal(await h.warm(), false); assert.equal(await h.warm(), true);
 });
+test('woken early and then used: the timer to rest never ends a talk that began in between, and after a rest the next question still gets its answer', async (t) => {
+  const { h, kids } = rig(t, { restMs: 80 }), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  await h.warm(); h.rest(); await h.warm(); await wait(200); assert.equal(kids[0].exitCode, null, 'a quiet talk: still awake'); assert.match(await h.ask('hi'), /^from /); assert.equal(kids.length, 1);
+  h.rest(); await wait(500); assert.equal(h.free(), true, 'resting counts as free'); assert.match(await h.ask('hi'), /^from /); assert.equal(kids.length, 2);
+});

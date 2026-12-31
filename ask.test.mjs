@@ -67,6 +67,13 @@ test('a saved chat is one page in Obsidian with its drawings, both can find it, 
   await x.say(x.quick, 'What was the projectile distance again?'); assert.match(x.asked.at(-1), /Projectile motion gives 35 metres/); assert.equal(existsSync(join(x.vault, 'Talks')), false, 'never among the talks');
   rmSync(x.vault, { recursive: true }); assert.equal(x.strong.state().canSave, false); await assert.rejects(x.strong.save(), /no Obsidian/);
 });
+test('opening the app wakes the AI of Ask, then the one of Listen, but not when you come back to a map', async (t) => {
+  const x = rig(t), order = [], ask = { ...x.quick, warm: async (m) => { order.push(`ask ${m} starts`); await new Promise((r) => setTimeout(r, 20)); order.push('ask is up'); } }, live = { view: () => ({ live: null, setup: '' }), warm: async () => { order.push('listen'); }, close() {} };
+  const relay = createRelay({ deviceId: 'laptop', deviceName: 'Laptop', token: 'good', cwd: x.dir, terminalUrl: 'http://127.0.0.1:9', agents: [], ask, live });
+  await new Promise((r) => relay.server.listen(0, '127.0.0.1', r)); t.after(() => relay.close());
+  const page = async (at) => { const r = await fetch(`http://127.0.0.1:${relay.server.address().port}/api/page`, { method: 'POST', headers: { Authorization: 'Bearer good', 'Content-Type': 'application/json' }, body: JSON.stringify({ deviceId: 'laptop', at, model: 'muse' }) }); await new Promise((r) => setTimeout(r, 60)); return r.status; };
+  assert.equal(await page('map'), 200); assert.deepEqual(order, []); assert.equal(await page(''), 200); assert.deepEqual(order, ['ask muse starts', 'ask is up', 'listen']);
+});
 test('a drawing can only be lines and words: anything that could load or run is dropped', () => {
   assert.match(readDrawing(`DRAWING: ${SVG}`), /<text fill="white"/); assert.match(readDrawing('DRAWING:\n```svg\n' + SVG + '\n```'), /^<svg/); assert.equal(readDrawing('DRAWING: none'), '');
   for (const bad of ['<script>x</script>', '<image x="1"/>', '<a href="x">y</a>', '<path onload="x()"/>', '<rect fill="url(http://x)"/>', '<foreignObject/>', '<use/>', '<style>@import "x"</style>', '<!DOCTYPE x>']) assert.equal(readDrawing(`DRAWING: <svg>${bad}</svg>`), '', bad);

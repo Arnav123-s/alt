@@ -90,7 +90,7 @@ export function createAsk({ id = 'ask', name = 'Ask', hermes, plan = null, model
   return {
     state: () => ({ id, name, chat: true, quick: true, ready: !ready(), how: ready(), approval: null, ...view, drawing: view.status === 'done' && last()?.drawing ? last().at : 0, saved: !!chat?.saved && chat.saved === chat.turns.length, canSave: !!store?.ready(), ...(plan && !ready() && { strong: plan.view() }),
       ...(models && !ready() && { by: by.id, usage: usage?.view() ?? null, models: minds.map((m) => ({ id: m.id, name: m.name, about: m.about ?? '', ...(m.plan && { strong: true }) })) }) }),
-    warm: (which) => { if (ready()) return; prepare(); const h = mindOf(which).hermes; h.warm().then(() => { h.rest(); usage?.look(); }); }, // one at a time: both start Hermes,
+    warm: (which) => { if (ready()) return; prepare(); const h = mindOf(which).hermes; return h.warm().then(() => { h.rest(); usage?.look(); }); }, // one at a time: both start Hermes,
     // For Ask: reads pages for one question and tells what it found, without touching the chat on the lens.
     free: () => !ready() && !!open,
     async look(question, { signal, tool = () => {} }) { prepare(); try { return show(await answer(`${LEAD}\n${BROWSE}\n${OPEN}\nLatest words: ${question}`, question, { signal, mind: first }, tool) ?? '', true); } finally { hermes.forget?.(); hermes.rest(); } },

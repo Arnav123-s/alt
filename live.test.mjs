@@ -201,3 +201,8 @@ test('while the helper is still waking up, the lens says so instead of nothing',
   let clock = 1e6, up; const x = rig(t, { live: { now: () => clock } }); x.live.close(); const y = createLive({ makeEar: () => ({ send() {}, async finish() {} }), answerer: { warm: () => new Promise((r) => { up = r; }), free: () => true, ask: async () => 'none' }, noter: { warm() {} }, demo: makeDemo(), now: () => clock }); t.after(() => y.close());
   y.start({ client: 'a' }); assert.equal(y.view().live.problem, ''); clock += 9000; assert.match(y.view().live.problem, /Answers start in a moment/); up(); await settle(); assert.equal(y.view().live.problem, '');
 });
+test('woken early, before a talk: it rests again if you do not listen, and is left alone if you do', async (t) => {
+  let up, rests = 0, warms = 0; const make = () => createLive({ makeEar: () => ({ send() {}, async finish() {} }), answerer: { warm: () => { warms++; return new Promise((r) => { up = r; }); }, rest() { rests++; }, free: () => true, ask: async () => 'none' }, noter: { warm() {} }, demo: makeDemo() });
+  const a = make(); t.after(() => a.close()); let p = a.warm(); up(true); await p; assert.deepEqual([warms, rests], [1, 1]);
+  p = a.warm(); const early = up; a.start({ client: 'c' }); early(true); await p; assert.equal(rests, 1, 'a talk started meanwhile'); const n = warms; await a.warm(); assert.equal(warms, n, 'nothing to wake during a talk');
+});

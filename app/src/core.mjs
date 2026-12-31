@@ -182,7 +182,7 @@ function openListen(s, d) {
 // on unreachability or bad connection"): the other one would have to wake its listener and its AI first. It moves only when this one is
 // off, cannot do it, or answered really slowly five times in a row while another does not.
 const able = (s, d, job) => !!s.status[d.id]?.online && s.status[d.id].can?.[job] !== false;
-const BAD_MS = 1500, BAD_TIMES = 5, bad = (s, d) => (s.slow[d.id] ?? 0) >= BAD_TIMES;
+const BAD_MS = 1500, BAD_TIMES = 5; export const bad = (s, d) => (s.slow[d.id] ?? 0) >= BAD_TIMES;
 export function best(s, job) {
   const busy = job === 'talk' && s.devices.find((d) => s.status[d.id]?.online && s.data[`live:${d.id}`]?.live?.on), yours = deviceOf(s, s.device);
   if (busy) return busy;
@@ -519,7 +519,7 @@ export function update(s, e) {
   const moved = (next) => ({ state: { ...s, note: '', ...next, since: e.now, revision: s.revision + 1 }, effect: null });
   const same = { state: s, effect: null };
   if (e.type === 'status') {
-    const late = e.value.online && e.value.ms > BAD_MS, next = { ...s, status: { ...s.status, [e.device]: e.value }, slow: { ...s.slow, [e.device]: late ? (s.slow[e.device] ?? 0) + 1 : 0 } };
+    const late = e.value.online && (e.value.took ?? e.value.ms) > BAD_MS, next = { ...s, status: { ...s.status, [e.device]: e.value }, slow: { ...s.slow, [e.device]: late ? (s.slow[e.device] ?? 0) + 1 : 0 } };
     // The first choice waits until every computer was looked at once, so it is not just the one that spoke first.
     if (!Object.keys(s.using).length && s.devices.some((d) => d.url && !next.status[d.id])) return { state: next, effect: null };
     return { state: { ...next, using: ['talk', 'ask', 'maps'].reduce((using, job) => ({ ...using, [job]: best({ ...next, using }, job).id }), s.using) }, effect: null };
