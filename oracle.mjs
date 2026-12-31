@@ -76,7 +76,9 @@ export function createAsker({ config, key, sshKey, state = {}, save = () => {}, 
       const places = await list('identity', '/20160918/availabilityDomains', { compartmentId: home });
       const nets = (await list('iaas', '/20160918/subnets', { compartmentId: home, displayName: SUBNET })).filter((x) => x.lifecycleState === 'AVAILABLE');
       if (!places.length || nets.length !== 1) return { stop: true, lines: [`The network "${SUBNET}" was not found.`], made };
-      for (const w of missing) {
+      // One question a round: a second one right after it gets "too many requests". The big one can do the work, so it gets five of six.
+      const turn = state.turn = ((state.turn ?? -1) + 1) % 6; save(state);
+      for (const w of [missing[turn === 5 ? missing.length - 1 : 0]]) {
         const image = (await list('iaas', '/20160918/images', { compartmentId: home, operatingSystem: 'Canonical Ubuntu', shape: w.shape, sortBy: 'TIMECREATED', sortOrder: 'DESC' })).find((x) => IMAGE.test(x.displayName));
         if (!image) return { stop: true, lines: [...lines, `No Ubuntu found for ${w.name}.`], made };
         // The same ticket goes along again when the last try had no clear answer, so Oracle knows it is one question.

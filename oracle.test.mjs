@@ -39,13 +39,15 @@ async function oracle(t, { servers = [], launch = () => FULL, all, subnets = [{ 
 }
 const make = (a, o) => { const x = { shape: a.body.shape, lifecycleState: 'PROVISIONING' }; o.servers.push(x); return [200, x]; };
 
-test('Both full: it asks once for each and goes on later', async (t) => {
-  const o = await oracle(t), r = await o.asker.round();
-  assert.ok(!r.done && !r.stop); assert.equal(o.launches().length, 2); assert.equal(r.lines.length, 2);
+// 2026-12-31: a second question right after the first got "too many requests", and then 15 minutes of rest.
+test('Both full: one question a round, five of six for the big one', async (t) => {
+  const o = await oracle(t);
+  for (let i = 1; i <= 12; i++) { const r = await o.asker.round(); assert.ok(!r.done && !r.stop); assert.equal(r.lines.length, 1); assert.equal(o.launches().length, i); }
+  assert.deepEqual(o.launches().map((a) => a.body.shape), [ARM, ARM, ARM, ARM, ARM, SMALL, ARM, ARM, ARM, ARM, ARM, SMALL]);
 });
 test('It asks for exactly the two free sizes, with the right system for each', async (t) => {
-  const o = await oracle(t, { launch: make }), r = await o.asker.round();
-  assert.equal(r.done, true); assert.deepEqual(r.made, ['g2-hub', 'g2-small']);
+  const o = await oracle(t, { launch: make }), first = await o.asker.round(), r = await o.asker.round();
+  assert.equal(first.done, false); assert.deepEqual(first.made, ['g2-hub']); assert.equal(r.done, true); assert.deepEqual(r.made, ['g2-small']);
   const [arm, small] = o.launches().map((a) => a.body);
   assert.deepEqual([arm.shape, arm.shapeConfig, arm.sourceDetails], [ARM, { ocpus: 2, memoryInGBs: 12 }, { sourceType: 'image', imageId: `image for ${ARM}` }]);
   assert.deepEqual([small.shape, small.shapeConfig, small.sourceDetails], [SMALL, undefined, { sourceType: 'image', imageId: `image for ${SMALL}` }]);
@@ -54,9 +56,10 @@ test('It asks for exactly the two free sizes, with the right system for each', a
 });
 test('The small one came: from then on it only asks for the big one', async (t) => {
   const o = await oracle(t, { launch: (a, me) => (a.body.shape === SMALL ? make(a, me) : FULL) });
+  for (let i = 0; i < 5; i++) assert.deepEqual((await o.asker.round()).made, []);
   assert.deepEqual((await o.asker.round()).made, ['g2-small']);
-  await o.asker.round();
-  assert.deepEqual(o.launches().map((a) => a.body.shape), [ARM, SMALL, ARM]);
+  for (let i = 0; i < 7; i++) await o.asker.round();
+  assert.deepEqual(o.launches().slice(6).map((a) => a.body.shape), Array(7).fill(ARM));
 });
 test('Made, but the answer got lost: no second server', async (t) => {
   const o = await oracle(t, { launch: (a, me) => { make(a, me); return [0]; } }), r = await o.asker.round();
