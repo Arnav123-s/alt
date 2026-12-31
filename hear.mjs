@@ -37,7 +37,7 @@ export function createSplitter({ pause, stopPause }) {
 export const hasModel = (dir, name) => existsSync(join(dir, MODELS[name].folder, 'tokens.txt')) && existsSync(join(dir, 'engine', 'node_modules', 'sherpa-onnx-node'));
 
 export function createEars({
-  dir, prefer = 'nemotron', threads = 0, restMs = 10 * 60_000, behindS = 6, retryMs = 1000, log = () => {},
+  dir, prefer = 'nemotron', threads = 0, restMs = 10 * 60_000, behindS = 6, behindMs = 8000, retryMs = 1000, log = () => {},
   has = (name) => hasModel(dir, name),
   run = (name) => fork(join(import.meta.dirname, 'hear-child.mjs'), [dir, name, String(threads)], { serialization: 'advanced', execArgv: ['--max-old-space-size=200'], stdio: ['ignore', 'ignore', 'inherit', 'ipc'], windowsHide: true }),
 }) {
@@ -79,7 +79,9 @@ export function createEars({
   }
   // Too slow for this computer: change to the light listener and carry on from now.
   function watch(l) {
-    if (l.sent - l.heard < behindS || name === 'kroko' || !has('kroko')) return;
+    if (l.sent - l.heard < behindS || name === 'kroko' || !has('kroko')) { l.late = 0; return; }
+    // After a dead spot the phone sends many seconds at once. That is a burst, not a slow computer: only when it stays behind.
+    if (Date.now() - (l.late ||= Date.now()) < behindMs) return;
     const old = child;
     child = null;
     for (const o of open.values()) { o.sent = 0; o.heard = 0; }

@@ -1,5 +1,6 @@
 // The relay: the only thing the glasses app talks to on this computer.
 // It passes messages to Terminal Mode, which runs the coding agents.
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import http from 'node:http';
 import { timingSafeEqual, createHash, randomBytes, randomInt } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
@@ -10,6 +11,7 @@ import { pickName, lensText } from './names.mjs';
 import { Refuse } from './refuse.mjs';
 import { createLive } from './live.mjs';
 import { createStore, createMemory, noteName } from './store.mjs';
+import { createShelf } from './shelf.mjs';
 import { createEars } from './hear.mjs';
 import { createHermes } from './hermes.mjs';
 import { createAsk } from './ask.mjs';
@@ -29,7 +31,7 @@ const hash = (s) => createHash('sha256').update(String(s)).digest();
 const same = (a, b) => timingSafeEqual(hash(a), hash(b));
 
 export function createRelay({
-  deviceId, deviceName, token, cwd, terminalUrl, terminalToken, agents, live, talk, wake, t3, ask, strong, browse, maps, tor, look, torFirst = false,
+  deviceId, deviceName, token, cwd, terminalUrl, terminalToken, agents, live, talk, wake, t3, ask, strong, browse, maps, tor, look, shelf, torFirst = false, main = false,
   site = '', phoneDevices = () => [], codeMs = 600_000,
   loadSessions = () => ({}), saveSessions = () => {},
   approvalMs = 60_000, quietMs = 20_000, retryMs = 1500, providersMs = 60_000, answerMs = 22_000,
@@ -196,7 +198,7 @@ export function createRelay({
     async 'GET /api/state'() {
       const ids = await readyProviders();
       return {
-        deviceId, deviceName, can: { talk: !!live && !live.view().setup, wake: !!wake && !!talk && !talk.ready(), ask: !!ask?.state().ready, browse: !!browse?.state().ready, maps: !!maps, look: !!(tor?.can() && look?.can()), private: tor?.can() ? (torFirst ? 2 : 1) : 0 }, terminal: !!ids, voice: talk ? talk.ready() : 'It is not set up on this computer.',
+        deviceId, deviceName, ...(main && { main: true }), can: { talk: !!live && !live.view().setup, wake: !!wake && !!talk && !talk.ready(), ask: !!ask?.state().ready, browse: !!browse?.state().ready, maps: !!maps, notes: !!shelf?.ready(), look: !!(tor?.can() && look?.can()), private: tor?.can() ? (torFirst ? 2 : 1) : 0 }, terminal: !!ids, voice: talk ? talk.ready() : 'It is not set up on this computer.',
         agents: [...(t3 ? [t3.state()] : []), ...[ask, strong, browse].filter(Boolean).map((a) => a.state()), ...agents.map((a) => {
           const chat = chats.get(a.id);
           const p = current(chat);
@@ -246,7 +248,7 @@ export function createRelay({
       const agent = isT3(body.agent) || isAsk(body.agent) ? null : find(body);
       const text = typeof body.text === 'string' ? body.text.trim() : '';
       if (!text || text.length > MAX_TEXT) throw new Refuse(400, 'Write a message first.');
-      if (isAsk(body.agent)) { here(body.deviceId); const a = askers[body.agent]; if (body.fresh === true) a.fresh(); await a.send(text, { ...(body.from === 'ask' && a === strong && { before: ask.thread() }), ...(typeof body.model === 'string' && { model: body.model }), better: body.better === true }); return { status: 202, ok: true, fresh: false }; }
+      if (isAsk(body.agent)) { here(body.deviceId); const a = askers[body.agent]; if (body.fresh === true) a.fresh(); const note = shelf && body.agent === 'ask' && typeof body.note === 'string' && body.note ? await shelf.read(body.note) : null; await a.send(text, { ...(note && { note }), ...(body.from === 'ask' && a === strong && { before: ask.thread() }), ...(typeof body.model === 'string' && { model: body.model }), better: body.better === true }); return { status: 202, ok: true, fresh: false }; }
       if (!agent) { here(body.deviceId); await t3.send(body.sessionId, text); return { status: 202, ok: true, fresh: false }; }
       if (!agent.provider) throw new Refuse(409, agent.how || 'Not set up yet.');
       const ids = await readyProviders();
@@ -301,9 +303,19 @@ export function createRelay({
     routes['POST /api/live/audio'] = async (pcm, query) => {
       here(query.get('deviceId'));
       if (!Buffer.isBuffer(pcm)) throw new Refuse(400, 'Bad sound.');
-      return live.audio({ client: query.get('client'), seq: Number(query.get('seq')), missed: Number(query.get('missed') ?? 0), you: Number(query.get('you')) || 0, them: Number(query.get('them')) || 0 }, pcm);
+      return live.audio({ client: query.get('client'), seq: Number(query.get('seq')), missed: Number(query.get('missed') ?? 0), late: Number(query.get('late')) || 0, you: Number(query.get('you')) || 0, them: Number(query.get('them')) || 0 }, pcm);
     };
   }
+
+  // The line can drop before our "yes" is back. The phone then sends the same question with the same number: it counts once.
+  const sendIt = routes['POST /api/send'], sentOnce = new Map();
+  routes['POST /api/send'] = (body) => {
+    const once = typeof body.once === 'string' && body.once.length < 80 ? body.once : '';
+    if (once && sentOnce.has(once)) return sentOnce.get(once);
+    const work = sendIt(body);
+    if (once) { sentOnce.set(once, work); if (sentOnce.size > 50) sentOnce.delete(sentOnce.keys().next().value); work.catch(() => {}); }
+    return work;
+  };
 
   // Talking to one AI: sound in, your words out. Nothing is sent to the AI from here.
   if (talk) {
@@ -332,9 +344,16 @@ export function createRelay({
     routes['POST /api/chat/delete'] = async (body) => { which(body).fresh(); return { ok: true }; };
     routes['GET /api/drawing'] = async (body, query) => ({ svg: which({ deviceId: query.get('deviceId'), agent: query.get('agent') }).drawing() });
   }
+  // Your notes, only to look at.
+  if (shelf) {
+    routes['GET /api/notes'] = async (body, query) => { here(query.get('deviceId')); return shelf.list(); };
+    routes['GET /api/note'] = async (body, query) => { here(query.get('deviceId')); return shelf.read(query.get('id')); };
+    routes['POST /api/notes/find'] = async (body) => { here(body.deviceId); if (typeof body.text !== 'string' || !body.text.trim()) throw new Refuse(400, 'Say what to find.'); return shelf.find(body.text, ask?.pick); };
+  }
   // The phone (re)started the page, and where it went on. Never what was on it.
   routes['POST /api/page'] = async (body) => { here(body.deviceId); if (!body.again) console.log(`page: opened${['ask', 'listen', 'map'].includes(body.at) ? `, back in ${body.at}` : ''}`);
     // Waking an AI takes 15 to 30 seconds, so it starts now, one after the other. Coming back to a map needs none.
+    shelf?.list().catch(() => {}); // reading them the first time takes a moment
     if (body.at !== 'map' && !live?.view().live?.on) Promise.resolve(ask?.warm(body.model)).then(() => live?.warm?.()).catch(() => {});
     return {};
   };
@@ -578,7 +597,7 @@ Answer in plain text under 60 words, answer first, no markdown. Just talk: do no
   let warmed = 0;
   const wake = createWake({ ready: ears.ready, makeEar: ears.makeEar, onName: () => { if (noHermes() || Date.now() - warmed < 60_000) return; warmed = Date.now(); ask.warm(); } });
   const relay = createRelay({
-    ...config, live, talk, wake, ask, strong, browse, maps: createMaps(), tor, look: tor && createLook({ ready: () => tor.ready() }), torFirst: config.tor === 'first', site: join(here, 'app', 'dist'),
+    ...config, live, talk, wake, ask, strong, browse, shelf: createShelf({ vault }), maps: createMaps(), tor, look: tor && createLook({ ready: () => tor.ready() }), torFirst: config.tor === 'first', site: join(here, 'app', 'dist'),
     // What a phone gets when it joins: this computer, and any other in devices.json with an address of its own.
     phoneDevices: () => [...(config.address ? [{ id: config.deviceId, name: config.deviceName, url: config.address, token: config.token }] : []),
       ...JSON.parse(existsSync(join(home, 'devices.json')) ? readFileSync(join(home, 'devices.json'), 'utf8') : '[]').filter((d) => d.id !== config.deviceId && d.token && /^https:/.test(d.url ?? ''))],
@@ -596,5 +615,8 @@ Answer in plain text under 60 words, answer first, no markdown. Just talk: do no
   if (process.send) process.on('message', (m) => { if (m === 'leave') leave(); });
   // Its keeper (hub.mjs) is gone: stop too, so Windows can start both again.
   if (process.send) process.on('disconnect', leave);
+  // This program does one thing at a time. When something held it up for long (a full computer, a slow folder), the log says so.
+  const lag = monitorEventLoopDelay({ resolution: 50 }); lag.enable();
+  setInterval(() => { if (lag.max > 2e9) console.log(`held up for ${(lag.max / 1e9).toFixed(1)} s`); lag.reset(); }, 60_000).unref();
   relay.server.listen(config.port, '127.0.0.1', () => console.log(`${config.deviceName} relay is ready on port ${config.port} (this computer only).`));
 }

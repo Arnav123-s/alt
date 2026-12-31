@@ -46,6 +46,7 @@ const NEAR = { Coffee: 'coffee(?: shop)?|cafe', 'Fast food': 'fast food|burger|b
 const NTH = { first: 1, one: 1, second: 2, two: 2, third: 3, three: 3, fourth: 4, four: 4, fifth: 5, five: 5, sixth: 6, six: 6 };
 // The AIs in Ask, as they are said and as the listener writes them: Kimi often comes as "Kimmy", and after "use" it loses "Muse".
 const MINDS = 'muse(?: ember)?|deep ?seek|kim+(?:y|i|ie|ey)|chat ?gpt|chat g ?p ?t|gpt', mindName = (t) => ({ m: 'muse', d: 'deepseek', k: 'kimi' }[t[0].toLowerCase()] ?? 'chatgpt');
+const LOOK = '(?:open|show|show me|read|read me|go to|find|find me|get|get me|bring up|pull up|look for|search(?: for)?|search in)';
 const RULES = [
   [`${END} ${TALK}(?: and| but)?(?: just)? ${NOSAVE}|${NOSAVE}(?: and| just)* ${END}(?: ${TALK})?|${END} ${TALK} and ${GONE} ${IT}|${GONE} (?:this|the) (?:talk|recording|note|class|meeting|lecture)|${END} ${NOSAVE}`, () => ({ talk: 'stop', keep: false })],
   [`${END} ${TALK} (?:and |but |then )?${SAVE}|${SAVE} and ${END}(?: ${TALK})?|${END} and ${SAVE}`, () => ({ talk: 'stop', keep: true })],
@@ -75,7 +76,8 @@ const RULES = [
   // An order never answers an approval. It only opens the list; your finger decides.
   [`${OPEN} (?:the |my )?approvals?|(?:allow|approve|accept|deny|reject)(?: .{1,30})?`, () => ({ go: 'approvals' })],
   [`${OPEN} (?:the |my )?(?:settings|options)`, () => ({ go: 'settings' })],
-  [`(?:open|show|show me|read|read me|go to) (?:the |my )?(?:last |latest |newest )?notes?`, () => ({ go: 'notes' })],
+  [`(?:${LOOK} )?(?:the |my |all my )?notes`, () => ({ go: 'notes' })], [`${LOOK} (?:the |my )?(?:(?:last|latest|newest) )?note(?:s)?|${LOOK} (?:the |my )?(?:last|latest|newest) notes?`, () => ({ notes: 'last' })],
+  [`${LOOK} (?:the |my |all my |any )?notes? (?:about|on|from|for|of|in|with) (.{2,80})`, (m) => ({ notes: m[1] })], [`${LOOK} (?:the |my |all my )?(.{2,60}?) notes?(?: (?:about|on|from|for|of|in|with) (.{2,60}))?`, (m) => ({ notes: [m[1], m[2]].filter(Boolean).join(' ') })],
   [`(?:go |back |go back |open |show |go to )?(?:to )?(?:the )?home(?: screen| page)?`, () => ({ go: 'home' })],
   ['go back|back|leave|never mind|nevermind', () => ({ back: true })],
   ['(?:close|exit|quit|turn off) (?:the |this )?(?:app|g ?2 hub|hub|everything)', () => ({ close: true })],
@@ -101,4 +103,4 @@ export function command(text) {
 export const isQuestion = (text) => /^(?:what|who|whose|why|how|when|where|which|is|are|was|were|do|does|did|should|will|explain|tell me|define|translate|summari[sz]e|give me|remind me what)\b/.test(tidy(text));
 // What an AI may choose from, when you say it in other words. Every line is an order the rules above know.
 export const ORDERS = ['start listening', "start listening, don't save", 'stop listening and save', "stop listening, don't save", 'pause', 'go on', 'hide subtitles', 'show subtitles', 'hide word cards', 'show word cards',
-  'take me to PLACE', 'drive me to PLACE', 'walk me to PLACE', ...Object.keys(NEAR).map((k) => `find ${k.toLowerCase()}`), 'save this place as NAME', 'stop the route', 'zoom in', 'zoom out', 'new code chat', 'new code chat on COMPUTER', 'open maps', 'open web', 'search the web for WORDS', 'open ask', 'stronger answer', 'switch to muse', 'switch to deepseek', 'switch to kimi', 'choose the ai', 'delete this chat', 'open T3 code', 'open approvals', 'open settings', 'show my last note', 'go home', 'go back', 'close the app'];
+  'take me to PLACE', 'drive me to PLACE', 'walk me to PLACE', ...Object.keys(NEAR).map((k) => `find ${k.toLowerCase()}`), 'save this place as NAME', 'stop the route', 'zoom in', 'zoom out', 'new code chat', 'new code chat on COMPUTER', 'open my notes', 'show my last note', 'show my notes about WORDS', 'open maps', 'open web', 'search the web for WORDS', 'open ask', 'stronger answer', 'switch to muse', 'switch to deepseek', 'switch to kimi', 'choose the ai', 'delete this chat', 'open T3 code', 'open approvals', 'open settings', 'show my last note', 'go home', 'go back', 'close the app'];

@@ -1,9 +1,10 @@
 // Sends microphone sound in order, one piece at a time. If the link is slow, sound
 // waits here for a while; after that the oldest is dropped and counted. In a talk that is
-// 2 seconds, so a phone that was held up never floods the computer with old sound.
+// 15 seconds: a dead spot on the way costs no words, and a phone that was held up for longer never floods the computer with old sound.
 const PER_SECOND = 32_000, PIECE = 60_000, SMALLEST = 6400;
 
-export function createSender(post, { mostS = 30, retryMs = 700, wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+export function createSender(post, { mostS = 30, retryMs = 700, now = Date.now, wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  let since = 0; // when the oldest sound that still waits was heard
   let voices = { self: 0, other: 0 }, parts = [], size = 0, dropped = 0, seq = 0, busy = false, stopped = false, ending = false;
   function take() {
     const out = new Uint8Array(Math.min(size, PIECE));
@@ -22,7 +23,8 @@ export function createSender(post, { mostS = 30, retryMs = 700, wait = (ms) => n
     while (!stopped && size >= (ending ? 1 : SMALLEST)) {
       const missed = dropped / PER_SECOND;
       dropped = 0;
-      const piece = { pcm: take(), seq: seq++, missed, you: Math.round(voices.self), them: Math.round(voices.other) };
+      const from = since, pcm = take(); since += pcm.length / PER_SECOND * 1000;
+      const piece = { pcm, seq: seq++, missed, since: from, you: Math.round(voices.self), them: Math.round(voices.other) };
       voices = { self: 0, other: 0 };
       // Same number on every retry, so the computer never hears a piece twice.
       while (!stopped) { try { await post(piece); break; } catch { await wait(retryMs); } }
@@ -33,9 +35,9 @@ export function createSender(post, { mostS = 30, retryMs = 700, wait = (ms) => n
     // The phone guesses for each bit of sound whether it was you or someone else. It is counted in milliseconds.
     add(pcm, voice) {
       if (stopped || ending || !pcm?.length) return;
-      parts.push(Uint8Array.from(pcm)); size += pcm.length;
+      if (!size) since = now(); parts.push(Uint8Array.from(pcm)); size += pcm.length;
       if (voice in voices) voices[voice] += pcm.length * 1000 / PER_SECOND;
-      while (size > mostS * PER_SECOND) { const gone = parts.shift().length; size -= gone; dropped += gone; }
+      while (size > mostS * PER_SECOND) { const gone = parts.shift().length; size -= gone; dropped += gone; since += gone / PER_SECOND * 1000; }
       pump();
     },
     // Send what is left, even a very short piece, so the last word is not lost.

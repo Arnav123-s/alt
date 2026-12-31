@@ -76,7 +76,7 @@ test('tools that are not running explain why and cannot be messaged', () => {
   const r = walk(s, 'Codex'); assert.equal(view(r).body, 'Start it first'); assert.equal(view(r).items.length, 0);
 });
 test('the first screen is Listen, T3 Code and Ask, and what is not set up says so', () => {
-  const s = boot('laptop'); assert.deepEqual(view(s).items.map((i) => i.label), ['Listen', 'T3 Code', 'Ask', 'Maps', 'Options', 'Close G2 Hub']);
+  const s = boot('laptop'); assert.deepEqual(view(s).items.map((i) => i.label), ['Listen', 'T3 Code', 'Ask', 'Maps', 'Notes', 'Options', 'Close G2 Hub']);
   const r = tap(s, 'Ask'); assert.equal(r.effect, null); assert.match(view(r.state).body, /not set up/);
   assert.match(view(withLive(s, heard({ seconds: 125 }))).about, /Listening, 2 min/);
 });
@@ -327,6 +327,12 @@ test('a fresh app starts on a computer that is set up, not just the first in the
 });
 const says = (ms, can = {}) => ({ online: true, ms, can: { talk: true, ask: true, maps: true, ...can }, agents: [ai({ id: 'ask', name: 'Ask', quick: true })] });
 const hear = (s, device, value) => update(s, { type: 'status', device, value }).state;
+test('a main computer: everything new starts there, but a talk that is on stays where it is', () => {
+  const main = (ms, can) => ({ ...says(ms, can), main: true }); let s = hear(hear(start({ devices: devices.slice(0, 2), prompts: [] }), 'laptop', says(5)), 'pc2', main(300)); assert.equal(best(s, 'ask').id, 'pc2');
+  s = hear(s, 'pc2', { online: false }); assert.equal(best(s, 'ask').id, 'laptop', 'off: the other one'); const talk = { ...s, data: { ...s.data, 'live:laptop': { live: { on: true } } } };
+  s = hear(s, 'pc2', main(300)); assert.equal(best(s, 'ask').id, 'pc2', 'back: the main one again'); assert.equal(best(hear(talk, 'pc2', main(300)), 'talk').id, 'laptop'); assert.equal(best(hear(s, 'pc2', main(5, { ask: false })), 'ask').id, 'laptop', 'it cannot do it');
+  assert.equal(best({ ...s, device: 'laptop' }, 'ask').id, 'laptop', 'the one you picked yourself wins');
+});
 test('automatic: the first choice is the quickest one, and then it stays there: speed alone never moves it', () => {
   let s = hear(hear(start({ devices: devices.slice(0, 2), prompts: [] }), 'laptop', says(300)), 'pc2', says(40));
   assert.equal(best(s, 'talk').id, 'pc2', 'the quickest, though the other one answered first'); assert.equal(best(s, 'maps').id, 'pc2');
@@ -449,12 +455,16 @@ test('when your computer is off, one that is on takes over; T3 Code opens where 
   assert.equal(tap(s, 'T3 Code').effect.device, 'pc2'); assert.equal(tap(s, 'Ask').effect.device, 'pc2');
   s = boot('laptop', { laptop: on(done({ status: 'idle' })), pc2: on(t3()) }); assert.equal(tap(s, 'T3 Code').effect.device, 'pc2'); assert.equal(tap(s, 'Ask').effect.device, 'laptop');
 });
-test('the street map: closer before a turn, wider when fast, your own zoom stays', () => {
+test('the street map: wider when fast, never closer because a turn comes, your own zoom stays', () => {
   const [, s] = scenes.find(([n]) => n === 'drive'), at = (togo, speed, more) => zoomOf({ nav: { ...s.nav, at: { ...s.nav.at, togo }, ...more }, here: { ...s.here, speed } });
-  assert.ok(at(100, 10) < at(400, 10) && at(400, 10) < at(2000, 30)); assert.equal(at(100, 10, { swiped: true }), at(2000, 30, { swiped: true }));
+  assert.equal(at(30, 10), at(2000, 10), 'nothing grows on the way to a turn'); assert.ok(at(2000, 10) < at(2000, 30)); assert.equal(at(100, 10, { swiped: true }), at(2000, 30, { swiped: true }));
   assert.ok(Math.abs(at(1000, 23.9) - at(1000, 24.1)) < 0.1, 'a little faster never makes it jump');
   assert.deepEqual([short('West Lake Street'), short('Invalidenstraße')], ['W Lake St', 'Invalidenstr.']);
   const page = draw(view(s), s.layout); assert.equal(page.imageObject.length, PARTS); for (const i of page.imageObject) assert.ok(i.width <= 288 && i.height <= 144 && i.xPosition + i.width <= 576 && i.yPosition + i.height <= 288);
+});
+test('the map lies flat: twice as far ahead is twice as high, so nothing looks like a road that runs away from you', () => {
+  const across = (metres) => { drawMap(paper(), { here: { lat: 0, lon: 0 }, metresPerPixel: 1.8, car: true, land: field([[[metres * DOT, -900 * DOT], [metres * DOT, 900 * DOT]]], 'primary', 3), way: [] }); const rows = [...Array(MAP.height).keys()].filter((y) => steps()[y * MAP.width + 5]); return { up: MAP.height * 0.8 - (rows[0] + rows.at(-1)) / 2, thick: rows.length }; };
+  const near = across(50), far = across(100); assert.ok(Math.abs(far.up - 2 * near.up) <= 1.5, `${near.up}, ${far.up}`); assert.ok(Math.abs(far.thick - near.thick) <= 1, 'and just as thick');
 });
 // A road north, then a corner to the right: 1 degree is 111 km.
 const corner = () => { const M = 1 / 111195, line = [[0, 0], [300 * M, 0], [300 * M, 300 * M]]; return prepare({ by: 'drive', line, steps: [{ at: 0, seconds: 30, say: 'go' }, { at: 1, seconds: 30, say: 'right' }, { at: 2, seconds: 0, say: 'there' }] }); };
@@ -489,7 +499,7 @@ test('a phone that leaves the speed out: it follows from the positions', () => {
 test('a swipe zooms the map at once, the zoom by itself takes its time', () => {
   const route = corner(), nav = { n: 1, by: 'drive', route, zoom: 2, at: follow(route, { ...pointAt(route, 100) }) }, s = { nav, here: { ...pointAt(route, 100), speed: 0 }, hereAt: 0 }, one = glide(null, s, 0);
   const swiped = glide(one, { ...s, nav: { ...nav, zoom: 3, swiped: true } }, 400); assert.equal(swiped.scale, 3.6); assert.ok(differs(swiped, one));
-  const near = glide(one, { ...s, nav: { ...nav, at: { ...nav.at, togo: 50 } } }, 400); assert.ok(near.scale < one.scale && near.scale > 1.1);
+  const near = glide(one, { ...s, nav: { ...nav, at: { ...nav.at, togo: 50 } } }, 400); assert.equal(near.scale, one.scale); const fast = glide(one, { ...s, here: { ...s.here, speed: 28 } }, 400); assert.ok(fast.scale > one.scale && fast.scale < 3.6);
 });
 // A pen that really draws straight lines (soft edges and all), so the tests can look at the dots of the map.
 globalThis.Path2D ??= class { moveTo() {} lineTo() {} arc() {} closePath() {} };
@@ -503,10 +513,10 @@ function paper(seen = () => {}) {
 const field = (lines, kind, width) => ({ water: [], names: [], streets: lines.map((line) => ({ kind, width, line })) }), DOT = 1 / 111195;
 test('a thin faint street never vanishes, wherever it falls between the dots', () => {
   // A street across your way and one beside it, moved on by a tenth of a dot at a time, on foot and in a car.
-  for (const lean of [false, true]) for (let i = 0; i < 30; i++) {
-    drawMap(paper(), { here: { lat: i * 0.1 * DOT, lon: i * 0.1 * DOT }, metresPerPixel: 0.9, lean, land: field([[[40 * DOT, -300 * DOT], [40 * DOT, 300 * DOT]], [[-300 * DOT, 45 * DOT], [300 * DOT, 45 * DOT]]], 'path', 1), way: [] });
+  for (const car of [false, true]) for (let i = 0; i < 30; i++) {
+    drawMap(paper(), { here: { lat: i * 0.1 * DOT, lon: i * 0.1 * DOT }, metresPerPixel: 0.9, car, land: field([[[40 * DOT, -300 * DOT], [40 * DOT, 300 * DOT]], [[-300 * DOT, 45 * DOT], [300 * DOT, 45 * DOT]]], 'path', 1), way: [] });
     const map = steps(), lit = (x, y) => [-3, -2, -1, 0, 1, 2, 3].some((d) => map[(y + d) * MAP.width + x] === 1), row = [...Array(MAP.height).keys()].find((y) => map[y * MAP.width + 10]);
-    assert.ok(row > 0, `gone at ${i / 10} (${lean})`); for (let x = 5; x < 60; x++) assert.ok(lit(x, row), `a hole at ${x} (${i / 10}, ${lean})`);
+    assert.ok(row > 0, `gone at ${i / 10} (${car})`); for (let x = 5; x < 60; x++) assert.ok(lit(x, row), `a hole at ${x} (${i / 10}, ${car})`);
   }
 });
 test('only whole steps of the lens reach the glasses: streets 1 and 2, your way 5 with an edge of 3', () => {
@@ -516,20 +526,20 @@ test('only whole steps of the lens reach the glasses: streets 1 and 2, your way 
 });
 test('the faster you drive, the fewer side streets, and they do not come and go', () => {
   const side = [...Array(24)].map((_, i) => [[(i * 12 - 100) * DOT * 3, -900 * DOT], [(i * 12 + 60) * DOT * 3, 900 * DOT]]), land = { water: [], names: [], streets: [...side.map((line) => ({ kind: 'minor', width: 2, line })), { kind: 'motorway', width: 3, line: [[-3000 * DOT, 30 * DOT], [3000 * DOT, 30 * DOT]] }] };
-  const look = (fast, kept) => drawMap(paper(), { here: { lat: 0, lon: 0 }, metresPerPixel: 3, lean: true, fast, land, way: [], kept });
+  const look = (fast, kept) => drawMap(paper(), { here: { lat: 0, lon: 0 }, metresPerPixel: 3, car: true, fast, land, way: [], kept });
   const fast = look(1); assert.ok(fast.rank < 4, 'side streets at full speed'); assert.ok(steps().includes(2), 'the motorway stays');
-  assert.equal(look(1, fast).rank, fast.rank, 'the same place looks the same'); const few = { ...land, streets: land.streets.slice(-1) }; assert.equal(drawMap(paper(), { here: { lat: 0, lon: 0 }, metresPerPixel: 1, lean: true, fast: 0, land: few, way: [] }).rank, 5);
-  assert.equal(drawMap(paper(), { here: { lat: 0, lon: 0 }, metresPerPixel: 3, lean: false, land, way: [] }).rank, 5, 'on foot everything stays');
+  assert.equal(look(1, fast).rank, fast.rank, 'the same place looks the same'); const few = { ...land, streets: land.streets.slice(-1) }; assert.equal(drawMap(paper(), { here: { lat: 0, lon: 0 }, metresPerPixel: 1, car: true, fast: 0, land: few, way: [] }).rank, 5);
+  assert.equal(drawMap(paper(), { here: { lat: 0, lon: 0 }, metresPerPixel: 3, car: false, land, way: [] }).rank, 5, 'on foot everything stays');
 });
 test('fast: only the name of your next street, and the names do not blink around that speed', () => {
   const land = { water: [], streets: [], names: ['Side', 'Next'].map((name, i) => ({ name, width: 3, line: [[(40 + 60 * i) * DOT, -200 * DOT], [(40 + 60 * i) * DOT, 200 * DOT]] })) };
-  const look = (fast, kept) => { const seen = []; const k = drawMap(paper((t) => seen.push(t)), { here: { lat: 0, lon: 0 }, metresPerPixel: 1.8, lean: true, fast, next: 'Turn left onto Next', land, way: [], kept }); return [seen.sort().join(), k]; };
-  assert.equal(look(0)[0], 'Next'); const [seen, kept] = look(0.75); assert.equal(seen, 'Next'); assert.equal(look(0.6, kept)[0], 'Next', 'a little slower'); const none = (fast, kept) => { const seen = []; const k = drawMap(paper((t) => seen.push(t)), { here: { lat: 0, lon: 0 }, metresPerPixel: 1.8, lean: true, fast, land, way: [], kept }); return [seen.join(), k]; };
+  const look = (fast, kept) => { const seen = []; const k = drawMap(paper((t) => seen.push(t)), { here: { lat: 0, lon: 0 }, metresPerPixel: 1.8, car: true, fast, next: 'Turn left onto Next', land, way: [], kept }); return [seen.sort().join(), k]; };
+  assert.equal(look(0)[0], 'Next'); const [seen, kept] = look(0.75); assert.equal(seen, 'Next'); assert.equal(look(0.6, kept)[0], 'Next', 'a little slower'); const none = (fast, kept) => { const seen = []; const k = drawMap(paper((t) => seen.push(t)), { here: { lat: 0, lon: 0 }, metresPerPixel: 1.8, car: true, fast, land, way: [], kept }); return [seen.join(), k]; };
   assert.notEqual(none(0.6)[0], ''); const [quiet, quick] = none(0.75); assert.equal(quiet, ''); assert.equal(none(0.6, quick)[0], '', 'a little slower'); assert.notEqual(none(0.4, quick)[0], '');
 });
 test('pictures go out evenly, and on a slow link it rests', () => { assert.equal(evenly([]), 10); assert.equal(evenly([200, 210, 220, 900]), 230); assert.equal(evenly([600, 600, 600]), 800); });
 test('a street name stays on its spot while the map moves under it', () => {
-  const M = 1 / 111195, land = { streets: [], water: [], buildings: [], names: [{ name: 'Cross', width: 3, line: [[150 * M, -100 * M], [150 * M, 100 * M]] }] }, route = corner(), seen = []; let kept = new Map();
+  const M = 1 / 111195, land = { streets: [], water: [], buildings: [], names: [{ name: 'Cross', width: 3, line: [[50 * M, -100 * M], [50 * M, 100 * M]] }] }, route = corner(), seen = []; let kept = new Map();
   const pen = paper((t, x, y) => seen.push([x, y]));
   for (const heading of [0, 20]) for (const along of [0, 10, 20]) { const spot = kept.get('Cross'); kept = drawMap(pen, mapOf({ nav: { by: 'drive', route, to: { lat: 1, lon: 1 }, at: null } }, land, { along, here: pointAt(route, along), heading, scale: 1.1 }, kept)); if (spot) assert.ok(apart(spot, kept.get('Cross')) < 0.5); }
   assert.ok(seen[2][1] > seen[0][1], 'it comes closer');

@@ -11,6 +11,7 @@ import { LOW } from './minimap.mjs';
 import { createMaps } from './mapsource.mjs'; import { browser, createWeb } from './browse.mjs';
 import { hidden } from './place.mjs';
 import { byPrivate, cornered } from './private.mjs';
+import { LIMITS, createAgain, firm, persist } from './firm.mjs';
 import { createSender } from './sound.mjs';
 import { createSpeed, createSteady, deaf, placeAgain, placeNow } from './steady.mjs';
 import settings from '../settings.json';
@@ -23,6 +24,9 @@ if (import.meta.env.DEV && new URLSearchParams(location.search).has('bluetooth')
 if (import.meta.env.DEV && new URLSearchParams(location.search).get('bluetooth') === 'losing') { const real = bridge.updateImageRawData.bind(bridge); let n = 0; bridge.updateImageRawData = async (x) => (++n % 7 ? real(x) : 'sendFailed'); }
 // The same for a microphone that takes a second to start (?slowmic).
 if (import.meta.env.DEV && new URLSearchParams(location.search).has('slowmic')) { const real = bridge.audioControl.bind(bridge); bridge.audioControl = async (on, from) => { if (on) await new Promise((r) => setTimeout(r, 1000)); return real(on, from); }; }
+// For check-stuck: words that get lost (lost), writes that hang (hang), a microphone that hangs (mic), all until it is switched off again.
+if (import.meta.env.DEV) { globalThis.g2break = {}; const words = bridge.textContainerUpgrade.bind(bridge), sound = bridge.audioControl.bind(bridge); bridge.textContainerUpgrade = async (x) => (g2break.lost ? false : g2break.hang ? new Promise(() => {}) : words(x)); bridge.audioControl = async (...x) => (g2break.mic ? new Promise(() => {}) : sound(...x)); }
+firm(bridge, LIMITS, (t) => console.info('glasses:', t));
 const load = async () => { try { return JSON.parse(await bridge.getLocalStorage(KEY)) ?? {}; } catch { return {}; } };
 const saved = await load();
 if (import.meta.env.DEV && new URLSearchParams(location.search).has('hey')) { saved.hey = true; saved.browse = new URLSearchParams(location.search).has('browse'); } // for the voice checks: it is off until you turn it on
@@ -32,11 +36,13 @@ const devices = saved.devices ?? setup.devices ?? [];
 let state = start({ ...settings, miles: /-(US|GB)$/.test(navigator.language), ...saved, devices: devices.length ? devices : [{ id: 'none', name: 'No computer' }] }, Date.now());
 // For the checks: which picture to drive with (?car=streets), whatever the simulator still remembers.
 if (import.meta.env.DEV && new URLSearchParams(location.search).has('car')) state = { ...state, carView: new URLSearchParams(location.search).get('car'), mapWords: '' };
-let shown = null, polling = false, swiped = 0;
+let shown = null, swiped = 0;
 
 // Screen updates run one at a time; only the newest one matters.
 let queue = Promise.resolve(), waiting = false, later = null, read = {}, fading = null;
-const READ_MS = 60_000;
+const READ_MS = 60_000, words = createAgain();
+// Something did not arrive on the glasses: draw again, soon.
+const redo = () => { const ms = words.lost(); if (ms) { clearTimeout(later); later = setTimeout(() => { later = null; render(); }, ms); } };
 const NUMBERS = ['then', 'foot'], NUMBERS_MS = 3000, numbers = {};
 // Subtitles change at most three times a second: each change is sent over Bluetooth, and nobody reads faster.
 const WORDS = ['before', 'newest'], WORDS_MS = 300; let wordsAt = 0;
@@ -50,32 +56,36 @@ async function paint() {
   if (v.chat && !v.chat.said) { if (read.body !== v.body) read = { body: v.body, at: Date.now() }; const left = Math.max(read.at, state.since ?? 0) + READ_MS - Date.now(); v.quiet = left <= 0; clearTimeout(fading); if (left > 0) fading = setTimeout(render, left + 50); }
   const page = draw(v, state.layout);
   if (v.menu.length) page.menuObject = { menuItems: v.menu.map((m, i) => ({ itemName: m.label, itemID: i + 1 })) };
-  let wrote = false, more = false;
+  let wrote = false, more = false, lostOne = false;
   // Only a different set of boxes needs a new page. Anything else just changes the words.
   const shape = JSON.stringify([v.menu.map((i) => i.label), page.textObject.map(({ content, textColor, ...t }) => t), page.imageObject]);
   if (!shown || shown.shape !== shape) {
     // After a reload the glasses still show our old page, so creating fails: take that page over.
     const ok = (!shown && await bridge.createStartUpPageContainer(new CreateStartUpPageContainer(page)) === 0) || await bridge.rebuildPageContainer(new RebuildPageContainer(page));
     if (v.map) tally.pages++;
-    if (!ok) { console.error('page refused', screen(state).name, page.containerTotalNum); return; }
+    if (!ok) { console.warn('page refused', screen(state).name, page.containerTotalNum); redo(); return; }
   } else {
     const early = v.now ? wordsAt + WORDS_MS - Date.now() : 0;
     for (const t of page.textObject) {
       const old = shown.page.textObject.find((o) => o.containerID === t.containerID);
       if (old.content === t.content && old.textColor === t.textColor) continue;
+      if (lostOne) { Object.assign(t, { content: old.content, textColor: old.textColor }); continue; }
       if (v.now && WORDS.includes(t.containerName)) { if (early > 0) { Object.assign(t, { content: old.content, textColor: old.textColor }); later ??= setTimeout(() => { later = null; render(); }, early); continue; } wordsAt = Date.now(); }
       // A new speed or time left can wait: only the numbers changed, and each change costs the map half a picture.
       const due = (numbers[t.containerID] ?? 0) + NUMBERS_MS - Date.now();
       if (v.map && NUMBERS.includes(t.containerName) && due > 0 && old.textColor === t.textColor && old.content.replace(/\d+/g, '0') === t.content.replace(/\d+/g, '0')) { t.content = old.content; later ??= setTimeout(() => { later = null; render(); }, due); continue; }
       // While the map moves, words go one at a time between two pictures: at a corner they all change, and the map would stand still for them.
       if (v.map && wrote) { Object.assign(t, { content: old.content, textColor: old.textColor }); more = true; continue; }
-      wrote = true; numbers[t.containerID] = Date.now(); await bridge.textContainerUpgrade(new TextContainerUpgrade({ containerID: t.containerID, containerName: t.containerName, contentOffset: 0, contentLength: 0, content: t.content, textColor: t.textColor ?? 4 }));
+      wrote = true; numbers[t.containerID] = Date.now(); const sent = await bridge.textContainerUpgrade(new TextContainerUpgrade({ containerID: t.containerID, containerName: t.containerName, contentOffset: 0, contentLength: 0, content: t.content, textColor: t.textColor ?? 4 })).catch(() => false);
+      // It did not arrive: remember that we do not know what is there now, so it is sent again. -1 is never a real brightness.
+      if (sent === false) { t.textColor = -1; lostOne = true; }
     }
   }
   // A new page starts with an empty map.
   if (shown?.shape !== shape || !v.map) blank();
   if (shown?.shape !== shape) art.up = false;
   shown = { shape, page };
+  if (lostOne) redo(); else words.fine();
   if (v.map) await paintMap();
   if (v.drawing) await paintDrawing(v.drawing, shape);
   if (more) soon(0);
@@ -286,18 +296,28 @@ const steady = createSteady(), speed = createSpeed();
 // The computer in use is remembered, so a page that starts again goes on with the same one.
 function keepUsing() { if (JSON.stringify(state.using) === JSON.stringify(saved.using ?? {})) return; saved.using = state.using; bridge.setLocalStorage(KEY, JSON.stringify(saved)); }
 const eager = () => BUSY.includes(screen(state).name) || Date.now() - touched < 10_000 || (mic && Date.now() - mic.reached > 2000) || state.devices.some((d) => state.status[d.id]?.agents?.some((a) => a.status === 'busy' || a.approval));
+const asking = new Map(), rested = {}, known = () => state.devices.every((d) => !d.url || state.status[d.id]) || !!state.status[saved.using?.ask]?.online;
+// Each computer is asked on its own: one that is off takes six seconds to say nothing, and must not hold up the one you use.
 async function poll() {
-  if (polling) return;
-  polling = true; polled = Date.now();
-  await Promise.all(state.devices.filter((d) => d.url).map(async (d) => {
-    let value = { online: false };
-    const asked = performance.now();
-    try { const j = await call(d, '/api/state'); if (j.deviceId === d.id) able[d.id] = { first: j.can?.private ?? 0, at: Date.now() };
-      if (j.deviceId === d.id) value = { online: true, ...j, took: performance.now() - asked, ms: speed(d.id, performance.now() - asked) }; } catch { /* shown as off */ }
-    state = update(state, { type: 'status', device: d.id, value: steady(d.id, value, state.status[d.id]) }).state;
-    render();
+  polled = Date.now();
+  await Promise.all(state.devices.filter((d) => d.url && !asking.has(d.id) && !(rested[d.id] > Date.now())).map(async (d) => {
+    asking.set(d.id, true);
+    try { await askState(d); } finally { asking.delete(d.id); }
+    if (known()) opened();
   }));
-  keepUsing(); polling = false;
+}
+async function askState(d) {
+  let value = { online: false };
+  const asked = performance.now();
+  try { const j = await call(d, '/api/state'); if (j.deviceId === d.id) able[d.id] = { first: j.can?.private ?? 0, at: Date.now() };
+    if (j.deviceId === d.id) value = { online: true, ...j, took: performance.now() - asked, ms: speed(d.id, performance.now() - asked) }; } catch { /* shown as off */ }
+  state = update(state, { type: 'status', device: d.id, value: steady(d.id, value, state.status[d.id]) }).state;
+  // One that is really off is looked for every ten seconds.
+  rested[d.id] = value.online || state.status[d.id]?.online ? 0 : Date.now() + 10_000;
+  render();
+}
+function opened() {
+  keepUsing();
   // The computer in use writes down that the page was opened (one that keeps being closed can be found), and wakes its AIs. After a
   // long break they sleep again, so your first tap wakes them once more.
   const use = best(state, 'ask'), at = screen(state).name, before = told[use.id];
@@ -305,6 +325,8 @@ async function poll() {
   told[use.id] = at === 'map' ? 1 : Date.now(); // on a map nothing was woken yet
   call(use, '/api/page', { deviceId: use.id, model: state.model, again: !!before, at: at === 'chat' ? 'ask' : at === 'map' ? 'map' : /^live/.test(at) ? 'listen' : '' }).catch(() => {});
 }
+// A question gets a number of its own, so it can be sent again when the line drops without being asked twice.
+const sendOnce = (device, what) => { const once = crypto.randomUUID(); return persist(() => call(device, '/api/send', { ...what, once }, 15_000)); };
 // Live listening. Each reply to a piece of sound also brings the newest words.
 const me = crypto.randomUUID();
 let mic = null; // { device, sender } while this page is feeding sound
@@ -318,15 +340,17 @@ function restMic(device, l) {
 async function micOn(device, kind = 'live') {
   if (mic?.kind === 'wake') await hush();
   if (mic) { if (kind === 'live' && mic.kind === 'live') return; throw new Error('The microphone is already in use'); }
-  const post = async ({ pcm, seq, missed, you, them }) => {
-    const q = new URLSearchParams({ deviceId: device.id, client: me, seq, missed, you, them });
-    const r = await fetch(`${device.url}/api/${kind}/audio?${q}`, { method: 'POST', signal: AbortSignal.timeout(8000), headers: { Authorization: `Bearer ${device.token}`, 'Content-Type': 'application/octet-stream' }, body: pcm });
+  const post = async ({ pcm, seq, missed, since, you, them }) => {
+    const q = new URLSearchParams({ deviceId: device.id, client: me, seq, missed, late: ((Date.now() - since) / 1000).toFixed(1), you, them });
+    const r = await fetch(`${device.url}/api/${kind}/audio?${q}`, { method: 'POST', signal: AbortSignal.timeout(5000), headers: { Authorization: `Bearer ${device.token}`, 'Content-Type': 'application/octet-stream' }, body: pcm });
     const j = await r.json();
     // Another copy of this page feeds the talk now, as when the phone locks. It uses the same microphone, so leave that on.
     if (r.status === 409 && kind === 'live' && /^Another screen/.test(j.error)) { if (mic === own) { mic.sender.stop(); mic = null; lost = device; } return; }
     // Leave the microphone itself on: the other copy of this page uses the same one.
     if (r.status === 409 && kind === 'wake') { if (mic === own) { own.sender.stop(); mic = null; hears(null); awake(false); if (/^Another screen/.test(j.error)) away = true; } return; }
     if (r.status === 409 && mic !== own) return; // an old piece of sound, of a question that is over
+    // The program on the computer started again in the middle of the talk, and knows nothing of it. You did not stop it, so it goes on.
+    if (r.status === 409 && kind === 'live' && /^Not listening/.test(j.error) && await goOn(own)) throw new Error('once more'); // the same sound, now for the new talk
     if (r.status === 409) { micOff(own); if (kind === 'talk') state = update(state, { type: 'talk', value: null }).state; state = update(state, { type: 'note', text: j.error }).state; render(); return; }
     if (!r.ok) throw new Error(j.error);
     own.reached = Date.now();
@@ -336,9 +360,18 @@ async function micOn(device, kind = 'live') {
     if (kind !== 'talk' && state.hey) { hears(heard?.hears ?? null); if (heard?.order && heard.order.n > own.order) { own.order = heard.order.n; touched = Date.now(); act({ type: 'order', text: heard.order.text }).then(() => console.info('order:', screen(state).name)).catch((x) => console.error('order', x?.message)); } }
     else if (state.talk?.phase === 'listening') { state = update(state, { type: 'talk', value: { ...state.talk, text: j.text } }).state; render(); }
   };
-  const own = mic = { device, kind, sender: createSender(post, { mostS: kind === 'live' ? 2 : 30 }), heard: Date.now(), reached: Date.now(), order: kind === 'live' ? state.data[`live:${device.id}`]?.live?.order?.n ?? -1 : -1 };
+  const own = mic = { device, kind, sender: createSender(post, { mostS: kind === 'live' ? 15 : 30 }), heard: Date.now(), reached: Date.now(), order: kind === 'live' ? state.data[`live:${device.id}`]?.live?.order?.n ?? -1 : -1 };
   if (!await bridge.audioControl(true, AudioInputSource.Glasses)) { micOff(own); throw new Error('The microphone did not start'); }
   return own;
+}
+// Only when the computer has never heard of a talk: one that ended, here or in another copy of this page, stays ended.
+async function goOn(own) {
+  const { device } = own, was = state.data[`live:${device.id}`]?.live;
+  if (!was?.on || (await call(device, '/api/live')).live || mic !== own) return false;
+  const value = await call(device, '/api/live/start', { deviceId: device.id, client: me, name: heyName(), keep: was.kept !== false }, 8000);
+  if (was.cues === false) await call(device, '/api/live/cues', { deviceId: device.id, client: me, on: false }).catch(() => {});
+  if (mic === own) { own.order = -1; showLive(device, value); } else await call(device, '/api/live/stop', { deviceId: device.id, client: me }).catch(() => {}); // you stopped it meanwhile
+  return true;
 }
 // Reopen a microphone that went quiet. The talk goes on.
 async function micAgain() {
@@ -403,7 +436,7 @@ let talkTimer = null;
 const setTalk = (value) => { state = update(state, { type: 'talk', value, settle: true, now: Date.now() }).state; render(); };
 async function talk(device, e) {
   let own = null;
-  const say = (what) => call(device, `/api/talk/${what}`, { deviceId: device.id, client: me }, what === 'finish' ? 40_000 : 12_000); // a listener that still has to wake takes its time, and your words are worth the wait
+  const say = (what) => call(device, `/api/talk/${what}`, { deviceId: device.id, client: me }, what === 'finish' ? 30_000 : 12_000); // a listener that still has to wake takes its time, and your words are worth the wait
   clearTimeout(talkTimer);
   try {
     if (e.what === 'cancel') { if (mic?.kind === 'talk') micOff(); return void await say('cancel'); }
@@ -423,7 +456,7 @@ async function talk(device, e) {
     }
     if (mic?.kind === 'talk') { own = mic; bridge.audioControl(false); await own.sender.finish(); if (mic === own) { mic = null; giveBack(); } }
     if (state.talk?.phase !== 'checking') return;
-    const { text } = await say('finish');
+    const { text } = await persist(() => say('finish'));
     if (state.talk?.phase !== 'checking') return;
     if (!text) throw new Error('I did not hear any words');
     // You lifted your finger on a question AI: that was your "send".
@@ -558,6 +591,13 @@ async function run(e) {
     let got; try { got = find ? { list: await web.find(e.text) } : await web.open(e.url); } catch (x) { got = { why: plain(x) }; }
     return void act(find ? { type: 'webfound', text: e.text, ...got } : { type: 'webread', page: { ...got, url: e.url } }).then(() => { if (less && !got.why) act({ type: 'said', note: less }); });
   }
+  // Your notes, from the computer that has them. Finding one in other words may first have to wake an AI.
+  if (e.do === 'notes') {
+    const { what, id, text } = e, d = state.devices.find((x) => x.id === e.device); let got;
+    try { got = { value: await persist(() => (what === 'find' ? call(d, '/api/notes/find', { deviceId: d.id, text }, 60_000) : call(d, what === 'read' ? `/api/note?deviceId=${encodeURIComponent(d.id)}&id=${encodeURIComponent(id)}` : `/api/notes?deviceId=${encodeURIComponent(d.id)}`, undefined, 25_000)), { tries: 2 }) }; }
+    catch (x) { got = { why: x instanceof TypeError || x.name === 'TimeoutError' ? `${d.name} does not answer. Try again.` : x.message }; }
+    return void act({ type: 'notes', what, id, text, ...got });
+  }
   if (e.do === 'look') { try { await lookAt(e); } catch (x) { act({ type: 'said', note: x.message }); } return; }
   if (e.do === 'places') {
     let value;
@@ -589,7 +629,7 @@ async function run(e) {
     state = update(state, { type: 'note', text: note }).state; render();
     if (e.do === 'talk') { await talk(device, e); note = e.say ?? ''; }
     if (e.do === 'live') { await live(device, e); note = ''; }
-    if (e.do === 'send') note = (await call(device, '/api/send', { deviceId: e.device, agent: e.agent, from: e.from, ...(e.agent === 'ask' && { model: e.model ?? state.model, better: e.better }), text: e.text, fresh: e.fresh, sessionId: e.session })).fresh ? 'Started a new chat' : '';
+    if (e.do === 'send') note = (await sendOnce(device, { deviceId: e.device, agent: e.agent, from: e.from, ...(e.agent === 'ask' && { model: e.model ?? state.model, better: e.better, note: e.note }), text: e.text, fresh: e.fresh, sessionId: e.session })).fresh ? 'Started a new chat' : '';
     if (e.do === 'start') { const { do: _, device: deviceId, ...what } = e; const { session } = await call(device, '/api/start', { ...what, deviceId }); state = update(state, { type: 'started', session, now: Date.now() }).state; note = ''; }
     if (e.do === 'new') { await call(device, '/api/new', { deviceId: e.device, agent: e.agent, model: state.model }); note = 'New chat'; }
     if (e.do === 'chat') { await call(device, `/api/chat/${e.what}`, { deviceId: e.device, agent: e.agent }); note = { save: 'Saved in Obsidian', halt: 'Stopped' }[e.what] ?? 'Deleted'; }
@@ -629,11 +669,11 @@ bridge.onEvenHubEvent((e) => {
 
 // The phone page: type a message to the AI that is open on the glasses, or the place you want to go in Maps.
 const $ = (id) => document.getElementById(id);
-function mirror(v) { if (document.hidden) return; $('where').textContent = `${v.title}`; $('text').textContent = v.chat?.asked ? `You: ${v.chat.asked}\n\n${v.body}` : v.now ? [v.now.title, v.now.answer, v.now.word, v.now.cue, v.now.subs?.join('\n')].filter(Boolean).join('\n') : v.map ? [v.map.when, v.map.step, late ? `One map picture takes ${late.toFixed(2)} s` : ''].filter(Boolean).join('\n') : [v.about, v.body].filter(Boolean).join('\n'); const at = screen(state).name; $('ask').hidden = !['chat', 'maps', 'web', 'label'].includes(at); $('message').placeholder = { maps: 'Type a place or an address', web: 'Type what to find, or an address' }[at] ?? 'Type a message'; }
+function mirror(v) { if (document.hidden) return; $('where').textContent = `${v.title}`; $('text').textContent = v.chat?.asked ? `You: ${v.chat.asked}\n\n${v.body}` : v.now ? [v.now.title, v.now.answer, v.now.word, v.now.cue, v.now.subs?.join('\n')].filter(Boolean).join('\n') : v.map ? [v.map.when, v.map.step, late ? `One map picture takes ${late.toFixed(2)} s` : ''].filter(Boolean).join('\n') : [v.about, v.body].filter(Boolean).join('\n'); const at = screen(state).name; $('ask').hidden = !['chat', 'maps', 'web', 'label', 'notes', 'note'].includes(at); $('message').placeholder = { maps: 'Type a place or an address', web: 'Type what to find, or an address', notes: 'Type which note you want', note: 'Ask about this note' }[at] ?? 'Type a message'; }
 $('ask').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const at = screen(state), box = $('message'), message = box.value.trim();
-  if (!['chat', 'maps', 'web', 'label'].includes(at.name) || !message) return;
+  if (!['chat', 'maps', 'web', 'label', 'notes', 'note'].includes(at.name) || !message) return;
   box.value = '';
   // Typing instead of speaking: the microphone goes off first.
   if (state.talk) await act({ type: 'back' });

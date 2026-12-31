@@ -4,11 +4,11 @@ import { placeWords } from './address.mjs';
 import { apart, cameraAhead, distance, exitOf, follow, lasting, legRoute, limitAt, lost, prepare, soonM, speed } from './nav.mjs';
 import { isHome, PAGES, savedDo, savedPage, savedRows } from './saved.mjs';
 
-export const WAYS = ['walk', 'bike', 'drive', 'transit'], AVOID = ['nothing', 'tolls', 'highways'], SIDES = ['both sides', 'left', 'right'], WORDS = ['all', 'short', 'none'], CARS = ['arrow', 'streets'];
+export const WAYS = ['walk', 'bike', 'drive', 'transit'], AVOID = ['nothing', 'tolls', 'highways'], SIDES = ['both sides', 'left', 'right'], WORDS = ['all', 'short', 'none'], CARS = ['streets', 'arrow'];
 // In a car a still arrow (sign.mjs) stands in for the gliding streets, unless you want those. How many words go with it is up to you;
 // until you choose, few with the arrow and all with the streets. On a train the words are the whole message.
-export const arrows = (s) => s.nav?.by === 'drive' && !s.nav.trip && s.carView !== 'streets';
-export const wordsOf = (s) => (s.nav?.trip ? 'all' : s.mapWords || (arrows(s) ? 'short' : 'all'));
+export const arrows = (s) => s.nav?.by === 'drive' && !s.nav.trip && s.carView === 'arrow';
+export const wordsOf = (s) => (s.nav?.trip ? 'all' : s.mapWords || (s.nav?.by === 'drive' ? 'short' : 'all'));
 const ARROWS = { left: '\u2190', right: '\u2192', 'slight-left': '\u2196', 'slight-right': '\u2197', back: '\u2193', there: '\u25cf', straight: '\u2191', round: '\u2191' };
 const KINDS = ['Coffee', 'Food', 'Fast food', 'Groceries', 'Pharmacy', 'Toilets', 'Gas station', 'Charging', 'Parking', 'Cash machine', 'Hospital'];
 export const ZOOMS = [0.5, 0.9, 1.8, 3.6, 8], AGAIN_MS = 15_000, LIST_MS = 15_000;
@@ -24,7 +24,7 @@ const named = (p) => (p.tag || p.name).slice(0, 64);
 // Only speaking a place needs a computer, to turn sound into words: the one of this page, or any other that is on.
 // Undefined: none can. Before the first answer nobody knows, so the usual one is tried.
 export const ears = (s, at) => { const list = s.devices.filter((d) => d.url); return [at.device, ...list.map((d) => d.id)].find((id) => s.status[id]?.online && !s.status[id].voice) ?? (list.some((d) => !s.status[d.id]) ? at.device : undefined); };
-const TYPE = 'No computer on: type it on the phone', SAYS = ['maps', 'web', 'label']; // pages where you say what you want
+const TYPE = 'No computer on: type it on the phone', SAYS = ['maps', 'web', 'label', 'notes', 'note']; // pages where you say what you want
 // Private: what it is doing now, in a few words. bare: no computer could pass the question on, so the phone asked by itself.
 const helps = (s) => s.devices.some((d) => s.status[d.id]?.online && s.status[d.id].can?.private), homes = (s) => s.places.filter(isHome);
 const secrecy = (s) => (!s.priv ? { about: 'Tap to turn on', body: 'Map services then see neither your phone nor where Home is. A little slower.' }
@@ -66,7 +66,7 @@ export function mapsPage(s, at, base) {
     { label: 'Another place', act: { do: 'elsewhere', device }, tell: { about: 'Search on the way', body: 'The directions go on until you pick a new place.' } },
     { label: `Map: ${s.side}`, key: 'side', act: { do: 'side' }, tell: { about: 'Tap to change', body: 'Both sides, only left or only right.' } },
     ...(nav.trip ? [] : [{ label: `Words: ${wordsOf(s)}`, key: 'words', act: { do: 'words' }, tell: { about: 'Tap to change', body: 'All, only the distance, or none. Warnings always show.' } }]),
-    ...(nav.by === 'drive' ? [{ label: `Driving: ${arrows(s) ? 'arrow' : 'streets'}`, key: 'car', act: { do: 'car' }, tell: { about: 'Tap to change', body: 'A still arrow that fills up until the turn, or the moving street map.' } }] : [])] };
+    ...(nav.by === 'drive' ? [{ label: `Driving: ${arrows(s) ? 'arrow' : 'map'}`, key: 'car', act: { do: 'car' }, tell: { about: 'Tap to change', body: 'A small map that moves along, or a still arrow that fills up until the turn.' } }] : [])] };
   const title = nav.to.name, f = nav.at, route = nav.route, trip = nav.trip;
   const menu = [{ label: 'Stop the route', act: { do: 'unroute', device } },
     ...(trip ? [{ label: 'Newer times', act: { do: 'route', device, to: nav.to, by: 'transit' } }] : nav.demo ? [] : [{ label: 'Find the way again', act: { do: 'route', device, to: nav.to, by: nav.by } }]),
@@ -97,7 +97,7 @@ export function mapsPage(s, at, base) {
   // What is wrong is always said. Of the rest only as much as you want, but a roundabout without a number is nothing without its words.
   const open = s.priv && s.bare ? 'not private' : '', wrong = !f ? 'Waiting for your position' : nav.asking ? 'Finding a new way...' : f.misses ? 'Off the route?' : s.hereOld ? `No position${words === 'all' ? '. Last known:' : ''}` : '';
   const round = step.turn === 'round', exit = exitOf(route, f?.step ?? 1), sign = arrow ? '' : round ? (exit ? `Exit ${exit}` : '') : ARROWS[step.turn], few = wrong || (arrow && round && !exit ? step.say : words === 'none' ? '' : [sign, distance(f.togo, miles)].filter(Boolean).join(' '));
-  return { ...base, title, menu, map: { arrow, far: !near && !f.misses && !nav.asking, ...(words === 'all' ? { when: wrong || `In ${distance(f.togo, miles)}`, step: arrow ? step.say : `${ARROWS[step.turn]} ${step.say}`, then: warn || soon || pace, foot } : { when: '', step: few, then: warn || (words === 'short' ? soon : ''), foot: open }) } };
+  return { ...base, title, menu, map: { arrow, beside: arrow || words !== 'all', far: !near && !f.misses && !nav.asking, ...(words === 'all' ? { when: wrong || `In ${distance(f.togo, miles)}`, step: arrow ? step.say : `${ARROWS[step.turn]} ${step.say}`, then: warn || soon || pace, foot } : { when: '', step: few, then: warn || (words === 'short' ? soon : ''), foot: open }) } };
 }
 
 const onLeg = (nav, leg, here) => { const route = legRoute(nav.trip.legs[leg]); return { ...nav, leg, route, zoom: firstZoom[route.by], at: here ? follow(route, here) : null }; };

@@ -270,7 +270,7 @@ test('live listening: raw sound reaches the engine, only with the token and for 
   const post = (path, body, token = 'secret') => fetch(url + path, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body });
   const sound = Buffer.from([1, 0, 255, 127]);
   assert.equal((await post('/audio?deviceId=laptop&client=a&seq=3&missed=2', sound)).status, 200);
-  assert.deepEqual(got, [{ client: 'a', seq: 3, missed: 2, you: 0, them: 0, pcm: sound }]);
+  assert.deepEqual(got, [{ client: 'a', seq: 3, missed: 2, late: 0, you: 0, them: 0, pcm: sound }]);
   assert.equal((await post('/audio?deviceId=laptop&client=a&seq=4', sound, 'wrong')).status, 401);
   assert.equal((await post('/audio?deviceId=other&client=a&seq=4', sound)).status, 409);
   assert.equal((await post('/start', JSON.stringify({ deviceId: 'laptop', client: 'a' }))).status, 200);
@@ -301,4 +301,19 @@ test('Private Maps: the answer comes back untouched and marked; a stranger gets 
   const r = await post('private/ask', 'secret'); assert.equal(r.headers.get('x-service'), '200'); assert.equal(await r.text(), 'streets'); assert.match(r.headers.get('access-control-expose-headers'), /X-Service/); assert.equal(r.headers.get('content-security-policy'), 'sandbox');
   assert.equal((await post('private/ask', 'wrong')).status, 401); assert.ok((await post('private/ask', 'secret', { deviceId: 'other', url: 'u' })).status >= 400); assert.deepEqual(asked, ['u']);
   assert.equal((await (await fetch(at + 'state', { headers: { Authorization: 'Bearer secret' } })).json()).can.private, 2); await relay.close(); assert.equal(asked.at(-1), 'closed');
+});
+test('notes: only with the pass, for this computer, and by code', async (t) => {
+  const asked = [], shelf = { ready: () => true, list: async () => ({ notes: [{ id: 'a' }] }), read: async (id) => ({ id, text: 'x' }), find: async (text, pick) => { asked.push([text, typeof pick]); return { notes: [] }; } };
+  const relay = createRelay({ deviceId: 'laptop', deviceName: 'Laptop', token: 'secret', cwd: 'C:/work', terminalUrl: 'http://127.0.0.1:1', terminalToken: 'x', agents: [], shelf }); await new Promise((r) => relay.server.listen(0, '127.0.0.1', r)); t.after(() => relay.close());
+  const at = `http://127.0.0.1:${relay.server.address().port}`, go = (path, body, pass = 'secret') => fetch(at + path, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${pass}`, ...(body && { 'Content-Type': 'application/json' }) }, body: body && JSON.stringify(body) });
+  for (const path of ['/api/notes?deviceId=laptop', '/api/note?deviceId=laptop&id=a']) assert.equal((await go(path, null, 'wrong')).status, 401);
+  assert.equal((await go('/api/notes?deviceId=other')).status, 409); assert.equal((await (await go('/api/notes?deviceId=laptop')).json()).notes[0].id, 'a'); assert.equal((await (await go('/api/note?deviceId=laptop&id=a')).json()).text, 'x');
+  assert.equal((await go('/api/notes/find', { deviceId: 'laptop', text: ' ' })).status, 400); assert.equal((await go('/api/notes/find', { deviceId: 'laptop', text: 'biology' })).status, 200); assert.deepEqual(asked, [['biology', 'undefined']]);
+  assert.equal((await (await go('/api/state')).json()).can.notes, true);
+});
+test('a question about a note: this computer looks the note up itself; one that is gone is refused', async (t) => {
+  const sent = [], ask = { state: () => ({ id: 'ask', ready: true }), send: async (text, how) => { sent.push([text, how.note]); }, fresh() {}, warm: async () => {}, close: async () => {} }, shelf = { ready: () => true, list: async () => ({ notes: [] }), read: async (id) => { if (id !== 'a') throw Object.assign(new Error('That note is not there any more.'), { status: 404 }); return { id, text: 'x' }; } };
+  const relay = createRelay({ deviceId: 'laptop', deviceName: 'Laptop', token: 'secret', cwd: 'C:/work', terminalUrl: 'http://127.0.0.1:1', terminalToken: 'x', agents: [], ask, shelf }); await new Promise((r) => relay.server.listen(0, '127.0.0.1', r)); t.after(() => relay.close());
+  const send = (more) => fetch(`http://127.0.0.1:${relay.server.address().port}/api/send`, { method: 'POST', headers: { Authorization: 'Bearer secret', 'Content-Type': 'application/json' }, body: JSON.stringify({ deviceId: 'laptop', agent: 'ask', text: 'why?', ...more }) });
+  await send({ note: 'a' }); await send({}); assert.deepEqual(sent, [['why?', { id: 'a', text: 'x' }], ['why?', undefined]]); assert.ok((await send({ note: '../x' })).status >= 400); assert.equal(sent.length, 2);
 });

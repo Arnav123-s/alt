@@ -206,3 +206,12 @@ test('woken early, before a talk: it rests again if you do not listen, and is le
   const a = make(); t.after(() => a.close()); let p = a.warm(); up(true); await p; assert.deepEqual([warms, rests], [1, 1]);
   p = a.warm(); const early = up; a.start({ client: 'c' }); early(true); await p; assert.equal(rests, 1, 'a talk started meanwhile'); const n = warms; await a.warm(); assert.equal(warms, n, 'nothing to wake during a talk');
 });
+test('sound that a dead spot held back is no gap; sound that is missing is one', async (t) => {
+  let clock = 1e6; const x = rig(t, { live: { now: () => clock } }); await x.begin(); x.live.audio({ client: 'a', seq: 0 }, pcm);
+  clock += 9000; x.live.audio({ client: 'a', seq: 1, late: 8.8 }, pcm); assert.equal(x.now().lines.length, 0); clock += 9000; x.live.audio({ client: 'a', seq: 2, late: 1 }, pcm); assert.equal(x.now().lines.at(-1).text, '[gap 8 s]');
+});
+test('the program of the answers ends in the middle of a talk: it is woken again at once, and the words wait for it', async (t) => {
+  let up = true, woken = 0, asked = 0, let_ = () => {}; const answerer = { awake: () => up, warm: async () => { woken++; if (woken > 1) { await new Promise((r) => { let_ = r; }); up = true; } }, free: () => true, rest() {}, forget: async () => {}, close: async () => {}, ask: async () => { asked++; return 'none'; } };
+  const x = rig(t, { live: { answerer } }); await x.begin(); x.say('What is the energy money of the cell?'); await until(() => asked === 1);
+  up = false; await until(() => woken === 2); x.say('And why is a plant leaf green?'); await settle(); assert.equal(asked, 1, 'not into a start that takes too long'); let_(); await until(() => asked === 2); assert.equal(woken, 2);
+});

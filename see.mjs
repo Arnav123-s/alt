@@ -1,6 +1,7 @@
 // For the checks: is a route really drawn on this glasses picture? Only the way is this bright with solid
 // 3 by 3 blocks. Your own arrow is too, so the place where it stands does not count.
 import { inflateSync } from 'node:zlib';
+import { MAP } from './app/src/minimap.mjs';
 function pixels(png) {
   let w, h, kind; const data = [];
   for (let i = 8; i < png.length;) {
@@ -16,8 +17,8 @@ function pixels(png) {
   }
   return { w, h, each, row, out };
 }
-// How bright a dot is, 0 to 255, on the map only: the right 200 dots, rows 168 to 287.
-const FROM = 200, TOP = 168, END = 288, light = ({ each, row, out }) => (x, y) => out[y * row + x * each + (each > 2 ? 1 : 0)] * (each % 2 ? 1 : out[y * row + x * each + each - 1] / 255);
+// How bright a dot is, 0 to 255, on the map only: the bottom right corner.
+const FROM = MAP.width, END = 288, TOP = END - MAP.height, light = ({ each, row, out }) => (x, y) => out[y * row + x * each + (each > 2 ? 1 : 0)] * (each % 2 ? 1 : out[y * row + x * each + each - 1] / 255);
 // Streets and names stay below this, your way lies above it (STEP in minimap.mjs, as the simulator shows it).
 const WAY = 175;
 // Only the map, without the words: to count how often the map itself changes.
@@ -30,10 +31,11 @@ export function quarters(png, { x: left, y: top, width, height }) {
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (at(left + x, top + y) > 100) n[(x >= width / 2 ? 1 : 0) + (y >= height / 2 ? 2 : 0)]++;
   return n;
 }
-export function route(png) {
-  const p = pixels(png), at = light(p), mid = p.w - FROM / 2, arrow = (x, y) => Math.abs(x - mid) < 20 && Math.abs(y - TOP - 96) < 22; let solid = 0;
-  for (let y = TOP + 1; y < END - 1; y++) for (let x = p.w - FROM + 1; x < p.w - 1; x++) { let all = !arrow(x, y); for (let j = -1; j < 2 && all; j++) for (let i = -1; i < 2 && all; i++) all = at(x + i, y + j) > WAY; solid += all; }
+// The map is in the right corner, or in the left one.
+export function route(png, left = false) {
+  const p = pixels(png), at = light(p), x0 = left ? 0 : p.w - FROM, mid = x0 + FROM / 2, arrow = (x, y) => Math.abs(x - mid) < 20 && Math.abs(y - TOP - MAP.height * 0.8) < 22; let solid = 0;
+  for (let y = TOP + 1; y < END - 1; y++) for (let x = x0 + 1; x < x0 + FROM - 1; x++) { let all = !arrow(x, y); for (let j = -1; j < 2 && all; j++) for (let i = -1; i < 2 && all; i++) all = at(x + i, y + j) > WAY; solid += all; }
   return solid;
 }
 // How many dots glow below the top line between two columns: is a side really empty?
-export function lit(png, from, to) { const at = light(pixels(png)); let n = 0; for (let y = 40; y < END; y++) for (let x = from; x < to; x++) if (at(x, y) > 60) n++; return n; }
+export function lit(png, from, to, top = 40) { const at = light(pixels(png)); let n = 0; for (let y = top; y < END; y++) for (let x = from; x < to; x++) if (at(x, y) > 60) n++; return n; }

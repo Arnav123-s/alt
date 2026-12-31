@@ -13,14 +13,14 @@ const route = (turn = 'left', more = {}) => prepare({ by: 'drive', metres: 3500,
 // On the way, some metres before the turn.
 const on = (togo, { turn, step, by = 'drive', speed = 13, settings, ...more } = {}) => {
   const r = { ...route(turn, step), by }, here = { ...pointAt(r, 3000 - togo), speed, accuracy: 5 };
-  return { ...start({ devices, ...settings }), here, hereAt: 1000, nav: { n: 1, device: 'laptop', to: { name: 'Museum', lat: 3000 / DEG, lon: 500 / DEG }, by, zoom: 2, demo: true, route: r, at: follow(r, here) }, stack: [{ name: 'home' }, { name: 'maps', device: 'laptop' }, { name: 'map', device: 'laptop' }], ...more };
+  return { ...start({ devices, carView: 'arrow', ...settings }), here, hereAt: 1000, nav: { n: 1, device: 'laptop', to: { name: 'Museum', lat: 3000 / DEG, lon: 500 / DEG }, by, zoom: 2, demo: true, route: r, at: follow(r, here) }, stack: [{ name: 'home' }, { name: 'maps', device: 'laptop' }, { name: 'map', device: 'laptop' }], ...more };
 };
 const words = (s) => Object.fromEntries(draw(view(s), 'laptop').textObject.filter((t) => t.containerID > 2).map((t) => [t.containerName, t.content.trim()]));
 const list = (s) => ({ ...s, since: 0, stack: [...s.stack, { name: 'mapdo', device: 'laptop' }] }), pick = (s, key) => update(list(s), { type: 'tap', index: view(list(s)).items.findIndex((i) => i.key === key), now: 5000 });
 
-test('driving shows the still arrow until you choose the streets; nonsense in the settings falls back', () => {
-  assert.equal(arrows(on(300)), true); assert.equal(arrows(on(300, { settings: { carView: 'nonsense', mapWords: 'nonsense' } })), true); assert.equal(wordsOf(on(300, { settings: { mapWords: 'nonsense' } })), 'short');
-  assert.equal(arrows(on(300, { by: 'walk' })), false, 'on foot nothing changes'); assert.equal(wordsOf(on(100, { by: 'walk' })), 'all'); assert.equal(arrows(on(300, { settings: { carView: 'streets' } })), false); assert.equal(wordsOf(on(300, { settings: { carView: 'streets' } })), 'all');
+test('driving shows the small map until you choose the still arrow; nonsense in the settings falls back', () => {
+  for (const carView of [undefined, 'nonsense', 'streets']) assert.equal(arrows(on(300, { settings: { carView, mapWords: 'nonsense' } })), false); assert.equal(arrows(on(300)), true); assert.equal(wordsOf(on(300, { settings: { mapWords: 'nonsense' } })), 'short');
+  assert.equal(arrows(on(300, { by: 'walk' })), false, 'on foot nothing changes'); assert.equal(wordsOf(on(100, { by: 'walk' })), 'all'); assert.equal(wordsOf(on(300, { settings: { carView: 'streets' } })), 'short', 'few words in a car, whichever picture');
   const trip = on(100, { by: 'walk', settings: { mapWords: 'none' } }); assert.equal(wordsOf({ ...trip, nav: { ...trip.nav, trip: { legs: [] } } }), 'all', 'on a train the words are everything');
 });
 test('both choices sit in the list on the map, are kept, and you see them at once', () => {

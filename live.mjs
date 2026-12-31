@@ -169,11 +169,19 @@ export function createLive({
     if (!x?.on) return;
     const t = now();
     if (x.dirty && t - x.keptAt >= keepMs) { x.dirty = false; x.keptAt = t; save(x, 'keep'); }
+    // Its program ended in the middle of the talk: wake it again now, and let the words wait for it. Before, each question waited for the start and came too late.
+    if (x.warm && !x.demo && answerer.awake?.() === false) { x.warm = false; log('answers stopped by themselves, waking them again'); rouse(x); }
     if (x.pending.length) look(x);
     if (t - x.noteAt >= noteMs) write(x);
     if (t - x.fixAt >= fixMs) fix(x);
     // Paused, the microphone may be off: wait an hour, not ten minutes.
     if (!x.demo && t - x.heardAt >= (x.paused ? 6 * endMs : endMs)) stop('no sound');
+  }
+  // It did not start (a full computer)? Then again, as long as the talk is on.
+  async function rouse(x) {
+    const from = now();
+    if (await answerer.warm() === false) { x.answerProblem = 'No answers right now. Subtitles still work.'; if (x.on) setTimeout(() => { if (x.on) rouse(x); }, againMs).unref?.(); return; }
+    x.warm = true; x.answerProblem = ''; log(`answers ready after ${((now() - from) / 1000).toFixed(1)} s`); look(x);
   }
   // The talk that is ending, so the next one can start already and still keep its own note apart.
   let ending = null;
@@ -232,11 +240,7 @@ export function createLive({
       if (!isDemo) {
         memory.load().catch((e) => console.error('notes not read:', e.message));
         log('started');
-        // It did not start (a full computer)? Then again, as long as the talk is on.
-        (async function wake() {
-          if (await answerer.warm() === false) { x.answerProblem = 'No answers right now. Subtitles still work.'; if (x.on) setTimeout(() => { if (x.on) wake(); }, againMs).unref?.(); return; }
-          x.warm = true; x.answerProblem = ''; log(`answers ready after ${((now() - t) / 1000).toFixed(1)} s`); look(x);
-        })();
+        rouse(x);
         noter.warm(); fixer?.warm();
       }
       x.ear = openEar(x);
@@ -247,12 +251,13 @@ export function createLive({
     attach({ client, name }) { running(); if (String(client) !== s.client) log('another page of the phone took over'); s.client = String(client); s.seq = -1; s.call = name && !s.demo ? createCaller({ name, now }) : null; return this.view(); },
     // Woken by accident: what you were saying are ordinary words after all.
     cancel({ client }) { mine(client); s.call?.cancel(s.partial); return this.view(); },
-    audio({ client, seq, missed = 0, you = 0, them = 0 }, pcm) {
+    audio({ client, seq, missed = 0, late = 0, you = 0, them = 0 }, pcm) {
       mine(client);
       if (pcm.length % 2) throw new Refuse(400, 'Bad sound.');
       // The same piece can arrive twice when the connection drops before our reply.
       if (seq > s.seq) {
-        const quiet = Math.max(missed, s.seq >= 0 || s.lines.length ? (now() - s.heardAt) / 1000 : 0);
+        // late: how long the phone had to hold this sound back. Nothing of it is missing, so it is no gap.
+        const quiet = Math.max(missed, s.seq >= 0 || s.lines.length ? (now() - s.heardAt) / 1000 - late : 0);
         s.seq = seq; s.heardAt = now();
         if (quiet >= 3 && !s.paused) { s.gaps++; log(`no sound for ${Math.round(quiet)} s`); } if (quiet >= 3 && !s.paused) s.lines.push({ n: s.next++, at: now(), text: `[gap ${Math.round(quiet)} s]` });
         if (!s.paused) { s.voice.you += you; s.voice.them += them; }

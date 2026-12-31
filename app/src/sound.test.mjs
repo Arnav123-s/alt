@@ -44,3 +44,8 @@ test('who was speaking goes along with the sound, and is counted once', async ()
   const got = []; const s = createSender(async (p) => { got.push(p); }); s.add(piece(3200, 1), 'self'); s.add(piece(6400, 1), 'other'); s.add(piece(6400, 1), 'unknown'); s.add(piece(6400, 1)); while (got.reduce((n, p) => n + p.pcm.length, 0) < 22400) await settle();
   assert.deepEqual([got.reduce((n, p) => n + p.you, 0), got.reduce((n, p) => n + p.them, 0)], [100, 200]); s.stop();
 });
+test('each piece says since when it waited, also after some was dropped', async () => {
+  let clock = 1000, free; const gate = new Promise((r) => { free = r; }), got = [], s = createSender(async (p) => { if (p.seq === 0) await gate; got.push(p); }, { mostS: 3, now: () => clock });
+  s.add(piece(6400, 1)); for (let i = 0; i < 5; i++) { clock += 1000; s.add(piece(32000, 2)); }
+  free(); while (got.length < 3) await settle(); assert.equal(got[0].since, 1000); assert.equal(got[1].missed, 2); assert.equal(got[1].since, 4000); assert.equal(got[2].since, 5875); s.stop();
+});

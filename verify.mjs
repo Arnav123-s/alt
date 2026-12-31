@@ -70,10 +70,15 @@ async function walk() {
   // Now try to break it.
   const first = (await live()).id;
   // Home, down to Options, then the note so far.
-  await press('double_click'); await shot('verify-8-home-talk'); for (let i = 0; i < 5; i++) await press('down'); await press('click'); await press('down'); await press('click'); await shot('verify-4-notes');
-  await press('double_click'); await press('double_click'); for (let i = 0; i < 5; i++) await press('up'); await press('click'); // leave midway, come back
+  await press('double_click'); await shot('verify-8-home-talk'); for (let i = 0; i < 6; i++) await press('down'); await press('click'); await press('down'); await press('click'); await shot('verify-4-notes');
+  await press('double_click'); await press('double_click'); for (let i = 0; i < 6; i++) await press('up'); await press('click'); // leave midway, come back
   const back = await live();
   report('Leave and come back', back.on && back.id === first && back.cards.length > 0, 'the same session is still there, with its answers');
+  // Your notes, while the talk goes on: Home, Notes, a label, one note.
+  await press('double_click'); for (let i = 0; i < 5; i++) await press('down'); await press('click'); await wait(600); await shot('verify-12-notes');
+  await press('down'); await press('down'); await press('click'); await shot('verify-13-label'); await press('click'); await wait(600); await shot('verify-14-note');
+  const list = await (await get(`http://127.0.0.1:${RELAY}/api/notes?deviceId=laptop`, { headers: { Authorization: `Bearer ${token}` } })).json(); report('Notes', list.notes.length === 3, `${list.notes.length} of 3 found; look at pictures 12 to 14`);
+  for (let i = 0; i < 3; i++) await press('double_click'); for (let i = 0; i < 5; i++) await press('up'); await press('click');
   const refused = await fetch(`http://127.0.0.1:${RELAY}/api/live?deviceId=laptop`, { headers: { Authorization: 'Bearer wrong' } });
   report('Wrong password', refused.status === 401, `the relay said ${refused.status}`);
   const { entries } = await (await get(`http://127.0.0.1:${SIM}/api/console`)).json();
@@ -85,7 +90,10 @@ async function walk() {
 }
 
 mkdirSync(shots, { recursive: true }); mkdirSync(join(home, 'work'));
-writeFileSync(join(home, 'config.json'), JSON.stringify({ deviceId: 'laptop', deviceName: 'Laptop', port: RELAY, token, cwd: join(home, 'work'), terminalUrl: 'http://127.0.0.1:9', hermes: false }));
+const vault = join(home, 'vault'), note = (dir, name, text) => { mkdirSync(join(vault, ...dir), { recursive: true }); writeFileSync(join(vault, ...dir, `${name}.md`), text); };
+note(['Talks', 'Biology'], '2026-12-28 10-00 Biology', '---\ndate: 2026-12-28\n---\n# Photosynthesis\n\n## Summary\nPlants turn light, water and carbon dioxide into sugar.\n\n- Chlorophyll catches the **light**.\n- Oxygen is let go.\n\nLabel: [[Biology]]\n');
+note(['Talks', 'Team meeting'], '2026-12-29 15-00 Team meeting', '# Budget for spring\n\nThe printer is too expensive.\n'); note(['Asks'], '2026-12-30 09-15 What is a prime number', '## What is a prime number?\n\nOnly 1 and itself divide it.\n');
+writeFileSync(join(home, 'config.json'), JSON.stringify({ deviceId: 'laptop', deviceName: 'Laptop', port: RELAY, token, cwd: join(home, 'work'), terminalUrl: 'http://127.0.0.1:9', hermes: false, vault }));
 writeFileSync(join(home, 'devices.json'), JSON.stringify([{ id: 'laptop', name: 'Laptop', url: `http://127.0.0.1:${RELAY}`, token }]));
 const began = Date.now();
 try {
@@ -97,6 +105,6 @@ try {
   await wait(500);
   try { rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch (e) { console.log(`Note: could not remove ${home}: ${e.message}`); }
 }
-const ok = results.length === 8 && results.every(Boolean);
-console.log(`${ok ? 'ALL GOOD' : 'NOT GOOD'} in ${Math.round((Date.now() - began) / 1000)}s. Look at the pictures too: shots/verify-1-home.png, verify-2-answer.png, verify-3-link-off.png, verify-4-notes.png, verify-5-code.png, verify-6-focus.png, verify-7-words.png, verify-8-home-talk.png, verify-9-list.png, verify-10-resting.png, verify-11-strong.png.`);
+const ok = results.length === 9 && results.every(Boolean);
+console.log(`${ok ? 'ALL GOOD' : 'NOT GOOD'} in ${Math.round((Date.now() - began) / 1000)}s. Look at the pictures too: shots/verify-1-home.png, verify-2-answer.png, verify-3-link-off.png, verify-4-notes.png, verify-5-code.png, verify-6-focus.png, verify-7-words.png, verify-8-home-talk.png, verify-9-list.png, verify-10-resting.png, verify-11-strong.png, verify-12-notes.png, verify-13-label.png, verify-14-note.png.`);
 process.exit(ok ? 0 : 1);

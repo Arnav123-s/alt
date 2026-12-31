@@ -86,6 +86,7 @@ test('the laptop program: both chats, save, delete and the drawing, only with th
   const call = async (path, body, token = 'good') => { const r = await fetch(`http://127.0.0.1:${relay.server.address().port}${path}`, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: body && JSON.stringify({ deviceId: 'laptop', ...body }) }); return { status: r.status, json: await r.json() }; };
   const get = async (id) => { for (let i = 0; i < 100; i++) { const a = (await call('/api/state')).json.agents.find((y) => y.id === id); if (a.status === 'done') return a; await new Promise((r) => setTimeout(r, 5)); } };
   await call('/api/send', { agent: 'ask', text: 'one' }); await get('ask'); assert.equal((await call('/api/send', { agent: 'strong', from: 'ask', text: 'one' })).status, 202); assert.ok((await get('strong')).drawing > 0); assert.match(x.asked[1], /You answered: Hi/);
+  const n = x.asked.length, twice = await Promise.all([1, 2].map(() => call('/api/send', { agent: 'strong', text: 'the same', once: 'q1' }))); assert.deepEqual(twice.map((r) => r.status), [202, 202], 'the phone sent it again: no complaint'); await get('strong'); await call('/api/send', { agent: 'strong', text: 'the same', once: 'q1' }); assert.equal(x.asked.length, n + 1, 'and it is asked once'); await get('strong');
   assert.match((await call('/api/drawing?deviceId=laptop&agent=strong')).json.svg, /^<svg/); assert.equal((await call('/api/drawing?deviceId=laptop&agent=strong', null, 'bad')).status, 401);
   assert.equal((await call('/api/chat/save', { agent: 'strong' })).status, 200); assert.equal((await call('/api/chat/delete', { agent: 'constructor' })).status, 404); assert.equal((await call('/api/chat/delete', { agent: 'strong', deviceId: 'other' })).status, 409);
   await call('/api/chat/delete', { agent: 'strong' }); assert.deepEqual(x.strong.thread(), []); assert.equal(x.quick.thread().length, 1, 'the other chat stays');
@@ -165,4 +166,12 @@ test('"none" is for talks it only overhears: in Ask it is asked once more, and t
   assert.match(x.quick.state().reply, /Room 214/); assert.equal(x.asked.length, 2); assert.match(x.asked[1], /Which room is the quiz in\?$/);
   x.reply = () => 'None.'; await x.quick.send('And when?'); for (let i = 0; i < 200 && x.quick.state().status === 'busy'; i++) await new Promise((r) => setTimeout(r, 5));
   assert.equal(x.quick.state().reply, ''); assert.match(x.quick.state().error, /No answer came/); assert.equal(x.asked.length, 4, 'only once more');
+});
+test('about an open note: its words go along each time, other notes stay out, and another note is a clean start', async (t) => {
+  const x = rig(t); mkdirSync(join(x.vault, 'Asks')); writeFileSync(join(x.vault, 'Asks', '2026-12-30 09-15 Light.md'), 'Chlorophyll in the greenhouse project was measured twice.');
+  const a = { id: 'a', title: 'Photosynthesis', group: 'Biology', day: '2026-12-30', text: 'Chlorophyll catches light. '.repeat(1000) }, b = { ...a, id: 'b', title: 'Budget', text: 'The printer is too expensive.' };
+  await x.say(x.quick, 'What does chlorophyll do?', { note: a }); assert.match(x.asked[0], /NOTE "Photosynthesis" \(Biology, 2026-12-30\)\nChlorophyll catches/); assert.doesNotMatch(x.asked[0], /greenhouse/); assert.ok(x.asked[0].length < 25_000);
+  await x.say(x.quick, 'And at night?', { note: a }); assert.match(x.asked[1], /What does chlorophyll do\?/); assert.match(x.asked[1], /NOTE "Photosynthesis"/); assert.equal(x.forgot, 0);
+  await x.say(x.quick, 'What costs too much?', { note: b }); assert.match(x.asked[2], /printer/); assert.doesNotMatch(x.asked[2], /chlorophyll|Photosynthesis/i); assert.equal(x.forgot, 1); assert.equal(x.quick.thread().length, 1);
+  await x.say(x.quick, 'What does chlorophyll do?'); assert.doesNotMatch(x.asked[3], /NOTE "|printer/); assert.match(x.asked[3], /greenhouse/); assert.equal(x.quick.thread().length, 1);
 });

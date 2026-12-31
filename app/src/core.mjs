@@ -1,6 +1,7 @@
 // What the glasses app shows and does. No drawing or network code in here.
 import { getTextWidth, measureTextWrap, pxTruncate } from '@evenrealities/pretext';
 
+import { findNotes, noteOpen, NOTES, notesAct, notesPage, notesUpdate, openNotes, shelfOf } from './notes.mjs';
 import { browser, goesTo, source, WEB, webAct, webPage, webUpdate } from './browse.mjs';
 import { AVOID, LIST_MS, CARS, SIDES, WORDS, WAYS, ears, mapsAct, mapsPage, mapsUpdate } from './maps.mjs';
 import { PAGES, called as placeCalled, homely, isHome, label, named } from './saved.mjs';
@@ -189,6 +190,8 @@ export function best(s, job) {
   if (yours && (!s.status[yours.id] || able(s, yours, job))) return yours;
   const real = s.devices.filter((d) => d.url), can = real.filter((d) => able(s, d, job)), on = real.filter((d) => s.status[d.id]?.online);
   // One computer for everything: Ask and Maps go where Listen is, unless that one cannot do them.
+  // Your main computer, if you named one ("main" in its settings): everything new starts there while it can. A talk that is going on stays where it is.
+  const main = can.find((d) => s.status[d.id].main && !bad(s, d)); if (main) return main;
   const holds = (d) => d && (!s.status[d.id] || (able(s, d, job) && (!bad(s, d) || !can.some((x) => !bad(s, x))))), kept = [s.using.talk, s.using[job]].map((id) => real.find((d) => d.id === id)).find(holds);
   if (kept) return kept;
   const late = (d) => (s.status[d.id].ms ?? 0) + (bad(s, d) ? 1e6 : 0);
@@ -217,7 +220,7 @@ function spoken(s) {
   return s.hears === null ? '' : `${s.name}: ${said(s.hears) || '...'}   Tap: cancel`;
 }
 // Where a hold is not already used for speaking to something else.
-const canHold = (s) => !['chat', 'liveview', 'maps', 'web', 'approve'].includes(screen(s).name) && !!s.devices.some((d) => s.status[d.id]?.can?.talk);
+const canHold = (s) => !['chat', 'liveview', 'maps', 'web', 'notes', 'note', 'approve'].includes(screen(s).name) && !!s.devices.some((d) => s.status[d.id]?.can?.talk);
 function behind(s) {
   const at = screen(s), d = s.devices.find((x) => s.data[`live:${x.id}`]?.live?.on), l = d && s.data[`live:${d.id}`].live;
   if (!l || s.talk || /^live/.test(at.name)) return '';
@@ -248,11 +251,13 @@ function pageOf(s, d) {
       { label: 'Ask', act: ask?.ready ? openChat(s, asks.id, ask) : go('info', { title: 'Ask', text: on ? ask?.how || 'Ask is not set up on this computer.' : `${d.name} is ${deviceState(s, d)}.` }), ...tell(ask?.ready && ask.status !== 'idle' ? big(stateOf(ask)) : 'One quick question', ask?.ready && ask.status !== 'idle' ? ask.asked : 'It can look in your notes and on the web.', ask?.ready ? ask.models && `\nAI: ${mindOf(s, ask).name}. ${planUsed(ask.usage)}` : 'Not set up yet.') },
       { label: 'Maps', act: s.nav ? { do: 'go', to: [{ name: 'maps', device: s.nav.device }, { name: 'map', device: s.nav.device }] } : go('maps', { device: best(s, 'maps').id }), ...tell(s.nav?.done ? 'You are there' : s.nav && !s.nav.route ? (s.nav.why ? 'No way found' : 'Finding the way') : s.nav ? 'Guiding you' : 'Directions', s.nav ? `${s.nav.to.name}\n\nTap to go back to it.` : 'Say a place and follow the way.') },
       ...(s.nav ? [{ label: 'Stop the route', act: { do: 'unroute', device: s.nav.device }, tell: { about: 'Ends the directions', body: s.nav.to.name } }] : []),
-      { label: 'Options', act: { ...go('live', { device: d.id }), load: { do: 'live', device: d.id } }, tell: { about: 'Notes and settings', body: `Hey ${s.name} is ${s.hey ? 'on' : 'off'}. The last note, the microphone, and more.` } },
+      { label: 'Notes', act: openNotes(s, best), tell: { about: 'From Listen and Ask', body: `Sorted by class or meeting. Say which one you want, and it opens.${shelfOf(s, best) ? '' : '\n\nThis needs a computer that is on.'}` } },
+      { label: 'Options', act: { ...go('live', { device: d.id }), load: { do: 'live', device: d.id } }, tell: { about: 'Settings and more', body: `Hey ${s.name} is ${s.hey ? 'on' : 'off'}. The microphone, Web, and more.` } },
       { label: 'Close G2 Hub', act: { do: 'close' }, tell: { about: 'Or double tap on this page', body: [l?.on && 'Listen stops.', s.nav && !s.nav.done && 'The directions stop.'].filter(Boolean).join('\n') || 'Nothing is running.' } },
     ] };
   }
   if (['maps', 'nearby', 'places', 'trips', 'map', 'mapdo', ...PAGES].includes(at.name)) return mapsPage(s, at, base);
+  if (NOTES.includes(at.name)) return notesPage(s, at, base, { ears, pages: (text) => pages(plain(text), ROOM.full) });
   if (WEB.includes(at.name)) return webPage(s, at, base, ears, best);
   if (at.name === 'code') return { ...base, title: 'T3 Code', about: 'Choose a computer', items: [...s.devices.filter((x) => x.kind !== 'phone').map((x) => ({ label: x.name, act: go('tools', { device: x.id }) })), { label: 'Approvals', act: go('approvals') }, { label: 'Settings', act: go('settings') }],
     body: [...s.devices.filter((x) => x.kind !== 'phone').map((x) => `${x.name}: ${deviceState(s, x)}`), n ? `${n} waiting for your OK` : ''].filter(Boolean).join('\n') };
@@ -383,6 +388,8 @@ function pageOf(s, d) {
 function toChat(s, { device, agent, session = screen(s).session }) {
   const list = s.stack.findIndex((x) => x.name === 'sessions' && x.live && x.device === device && x.agent === agent);
   if (agent === 'browse') return [{ name: 'home', key: 'Ask' }, { name: 'chat', device, agent, page: 0 }];
+  // About the note you have open: its answer lies on top of it, and going back shows the note.
+  if (agent === 'ask' && noteOpen(s)) return [...s.stack.slice(0, s.stack.indexOf(noteOpen(s)) + 1).filter((x) => x.name !== 'noteslist'), { name: 'chat', device, agent, page: 0 }];
   if (agent === 'ask') return [{ name: 'home', key: 'Ask' }, { name: 'chat', device, agent, page: 0 }];
   if (list >= 0) return [...s.stack.slice(0, list + 1), { name: 'chat', device, agent, session, page: 0 }];
   const i = s.stack.findIndex((x) => x.name === 'chatmenu' && x.device === device && x.agent === agent);
@@ -394,7 +401,7 @@ const elsewhere = (a, at) => !!a.sessions && a.session !== at.session;
 function sendWords(s, to, text, now) {
   const at = screen(s), next = { ...s, note: '', talk: null, since: now };
   if (at.name === 'chat' && at.draft) return at.asked ? { state: s, effect: null } : { state: { ...next, stack: [...s.stack.slice(0, -1), { ...at, asked: text }] }, effect: { do: 'start', device: at.device, agent: at.agent, text, ...at.draft } };
-  return { state: { ...next, stack: toChat(s, to) }, effect: { do: 'send', device: to.device, agent: to.agent, text, ...(at.session && { session: at.session }) } };
+  return { state: { ...next, stack: toChat(s, to) }, effect: { do: 'send', device: to.device, agent: to.agent, text, ...(to.agent === 'ask' && noteOpen(s) && { note: noteOpen(s).id }), ...(at.session && { session: at.session }) } };
 }
 const speak = (s, next, to) => ({ state: { ...next, talk: { phase: 'starting', text: '' } }, effect: { do: 'talk', what: 'start', ...to } });
 // A tap in a chat does what the bar says. It can open an approval, never answer one.
@@ -452,7 +459,8 @@ function order(s, e) {
   const stop = (keep) => due('stop', keep === undefined ? {} : { keep }, (keep ?? l.kept) && !l.demo ? 'Stopping and saving' : 'Stopping, not saved');
   const asks = agentOf(s, best(s, 'ask').id, 'ask'), called = (who) => (who === 'strong' ? strongMind(asks) : asks?.models?.find((m) => m.id === who || (who === 'chatgpt' && /gpt/i.test(m.id + m.name)))), missing = (who) => say(`${{ chatgpt: 'ChatGPT', deepseek: 'DeepSeek', kimi: 'Kimi', muse: 'Muse' }[who] ?? 'The strong one'} is not in Ask yet`);
   // "Ask Kimi ...": that one, for this question only.
-  const ask = (text, who) => { if (on) return talk('help', { text, ...((who === 'strong' || (who && called(who)?.strong)) && { strong: true }) }); if (!asks?.ready) return say('Ask is not set up'); if (who && !called(who)) return missing(who); const to = { device: best(s, 'ask').id, agent: 'ask' }, r = sendWords({ ...now, stack: toChat(s, to) }, to, text, e.now); return who ? { ...r, effect: { ...r.effect, model: called(who).id } } : r; };
+  const ask = (text, who) => { if (on) return talk('help', { text, ...((who === 'strong' || (who && called(who)?.strong)) && { strong: true }) }); if (!asks?.ready) return say('Ask is not set up'); if (who && !called(who)) return missing(who); const to = { device: noteOpen(s)?.shelf ?? best(s, 'ask').id, agent: 'ask' }, r = sendWords({ ...now, stack: toChat(s, to) }, to, text, e.now); return who ? { ...r, effect: { ...r.effect, model: called(who).id } } : r; };
+  const moveTo = (next) => ({ state: { ...now, ...next, revision: s.revision + 1 }, effect: null });
   // In front of an answer from Ask, "save it" and "delete this chat" are about that chat.
   const front = screen(s), shown = !on && ['chat', 'askdo'].includes(front.name) && ['ask', 'browse'].includes(front.agent) && agentOf(s, front.device, front.agent), chatTo = { device: front.device, agent: front.agent };
   const known = command(e.text), c = known?.soft && !s.browse ? null : known;
@@ -477,7 +485,11 @@ function order(s, e) {
   if ('priv' in c) return s.priv === c.priv ? say(`Private is ${c.priv ? 'on' : 'off'} already`) : { state: { ...now, priv: c.priv, bare: false, note: `Private is ${c.priv ? 'on' : 'off'}`, revision: s.revision + 1 }, effect: { do: 'save', priv: c.priv } };
   if (c.route) return s.nav ? act({ do: 'unroute', device: s.nav.device }) : say('No route is running');
   if (c.go === 'home') return { state: { ...now, stack: home, revision: s.revision + 1 }, effect: null };
-  if (c.go === 'notes') return act({ do: 'go', to: [{ name: 'live', device: best(s, 'talk').id }, { name: 'livenotes', device: best(s, 'talk').id, page: 0 }], load: { do: 'live', device: best(s, 'talk').id } }, home);
+  // In a talk "my note" is the one being written. Otherwise your notes, all of them or the one you name.
+  if (c.notes === 'last' && !on && shelfOf(s, best)) return findNotes(now, 'last', { best, moved: moveTo });
+  if (c.notes && c.notes !== 'last') return findNotes(now, c.notes, { best, moved: moveTo });
+  if (c.go === 'notes') return act(openNotes(s, best), home);
+  if (c.notes) return act({ do: 'go', to: [{ name: 'live', device: best(s, 'talk').id }, { name: 'livenotes', device: best(s, 'talk').id, page: 0 }], load: { do: 'live', device: best(s, 'talk').id } }, home);
   if (c.mind === 'list') { const to = { device: best(s, 'ask').id, agent: 'ask' }; return !asks?.models ? say('Nothing to choose here now') : { state: { ...now, stack: [...toChat(s, to), { name: 'models', ...to, key: mindOf(s, asks).id }], revision: s.revision + 1 }, effect: null }; }
   if (c.mind || c.go === 'strong') { const m = called(c.mind ?? 'strong'); if (!m) return missing(c.mind); const next = { ...now, model: m.id, note: `${m.name} from now on`, revision: s.revision + 1 }; if (c.mind) return { state: next, effect: { do: 'save', model: m.id } }; const r = update({ ...next, stack: home }, { type: 'act', act: openChat(next, best(s, 'ask').id, asks), now: e.now }); return { ...r, effect: r.effect ? { ...r.effect, keep: { model: m.id } } : { do: 'save', model: m.id } }; }
   if (c.go === 'approvals' || c.go === 'settings') return act(go(c.go), home);
@@ -559,6 +571,10 @@ export function update(s, e) {
   if (e.type === 'menu' && e.label === 'Say a command') return sayIt(s, e, false);
   const maps = mapsUpdate(s, e, { at: screen(s), moved, item: null });
   if (maps) return maps;
+  const notes = notesUpdate(s, e, { at: screen(s), moved, best,
+    ask: (next, text) => { const n = screen(s), to = { device: n.shelf, agent: 'ask' }, a = agentOf(next, n.shelf, 'ask'); return !next.status[n.shelf]?.online || !a?.ready ? { state: { ...next, note: 'Ask is not there now' }, effect: null } : sendWords(next, to, text, e.now); },
+    speak: () => mapsAct(s, { do: 'where' }, e, { at: screen(s), moved }) });
+  if (notes) return notes;
   const web = webUpdate(s, e, { at: screen(s), moved, split: (text) => pages(text, ROOM.full) });
   if (web) return web;
   if (e.type === 'reopen') return moved({ stack: e.stack });
@@ -578,7 +594,7 @@ export function update(s, e) {
   }
   // An empty Ask: a swipe opens the list of AIs.
   if (e.type === 'swipe' && screen(s).name === 'chat' && !s.talk) { const at = screen(s), a = agentOf(s, at.device, at.agent); if (a?.models?.length > 1 && a.status === 'idle') return moved({ stack: [...s.stack, { name: 'models', device: at.device, agent: at.agent, key: mindOf(s, a).id }] }); }
-  if (e.type === 'swipe' && ['chat', 'livenotes', 'webpage'].includes(screen(s).name)) {
+  if (e.type === 'swipe' && ['chat', 'livenotes', 'note', 'webpage'].includes(screen(s).name)) {
     const page = Math.max(0, Math.min(Math.min(screen(s).page, view(s).count - 1) + e.by, view(s).count - 1));
     return { state: { ...s, note: '', stack: [...s.stack.slice(0, -1), { ...screen(s), page }] }, effect: null };
   }
@@ -627,7 +643,7 @@ export function update(s, e) {
   if (e.type === 'tap' && screen(s).name === 'chat') return tapChat(s, e);
   const v = view(s), item = e.act ? e : v.items[e.index ?? v.pick];
   if (!item || (!e.act && e.label !== undefined && e.label !== item.label)) return same;
-  const a = item.act, mapped = mapsAct(s, a, e, { at: screen(s), moved }) ?? webAct(s, a, { moved });
+  const a = item.act, mapped = mapsAct(s, a, e, { at: screen(s), moved }) ?? webAct(s, a, { moved }) ?? notesAct(s, a, { moved });
   if (mapped) return mapped;
   const at = screen(s);
   const top = (change) => [...s.stack.slice(0, -1), { ...at, ...change }];
@@ -638,7 +654,7 @@ export function update(s, e) {
   if (a.do === 'go') return { ...moved({ stack: s.stack.concat(a.to), ...(a.load?.do === 'new' && emptied(a.load)), ...(a.load?.what === 'start' && { subs: true, dark: null }) }), effect: a.load ?? null };
   if (a.do === 'model') return { ...moved({ model: a.model, stack: s.stack.slice(0, s.stack.findLastIndex((x) => x.name === 'chat') + 1 || -1) }), effect: { do: 'save', model: a.model } };
   if (a.do === 'choose') { const choice = { ...s.choice, ...a.choice }; return { ...moved({ choice, stack: s.stack.slice(0, -1) }), effect: { do: 'save', choice } }; }
-  if (a.do === 'open' || a.do === 'send' || a.do === 'new') return { ...moved({ stack: toChat(s, a) }), effect: a };
+  if (a.do === 'open' || a.do === 'send' || a.do === 'new') return { ...moved({ stack: toChat(s, a) }), effect: a.do === 'send' && a.agent === 'ask' && noteOpen(s) ? { ...a, note: noteOpen(s).id } : a };
   if (a.do === 'page') return moved({ stack: top({ pick: 0, key: undefined, page: at.name !== 'approve' ? (at.page + 1) % a.count : Math.min(at.page + 1, a.count - 1) }) });
   if (a.do === 'layout') { const layout = s.layout === 'laptop' ? 'phone' : 'laptop'; return { ...moved({ layout }), effect: { do: 'save', layout } }; }
   if (a.do === 'device') return { ...moved({ device: a.id, stack: [{ name: 'home' }] }), effect: { do: 'save', device: a.id } };

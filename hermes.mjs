@@ -148,6 +148,7 @@ export function createHermes({
   }
   return {
     warm: () => ready().then(() => true, () => false),
+    awake: () => !!link && !link.gone && link.talks.length > 0,
     // Not running counts as free: the next question starts it.
     free: () => !link || !!free(),
     // Really answering something. Still starting does not count: a question then waits for it.

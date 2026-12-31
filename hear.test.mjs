@@ -36,8 +36,11 @@ test('a listener that dies starts again; one that keeps dying gives way to the l
   const x = rig(t); x.open(); x.kids[0].emit('message', { ready: true }); x.kids[0].kill(); await wait(10); assert.equal(x.kids[1].name, 'nemotron'); assert.ok(x.said.some(([, w]) => /Starting it again/.test(w)));
   x.kids[1].kill(); await wait(10); assert.equal(x.kids[2].name, 'kroko'); assert.ok(x.kids[2].got.some((m) => m.do === 'open')); x.kids[2].emit('message', { ready: true }); assert.deepEqual(x.said.at(-1), ['problem', '']);
 });
+test('a burst after a dead spot is no slow computer', (t) => {
+  const x = rig(t), a = x.open(), k = x.kids[0]; k.emit('message', { ready: true }); a.send(Buffer.alloc(14 * 32_000)); k.emit('message', { id: 1, partial: '', heard: 0.5 }); k.emit('message', { id: 1, partial: '', heard: 12 }); assert.ok(!k.killed); assert.equal(x.kids.length, 1);
+});
 test('too slow for this computer: it changes to the light listener', (t) => {
-  const x = rig(t), a = x.open(), k = x.kids[0]; k.emit('message', { ready: true }); a.send(Buffer.alloc(7 * 32_000)); k.emit('message', { id: 1, partial: '', heard: 0.5 });
+  const x = rig(t, { behindMs: 0 }), a = x.open(), k = x.kids[0]; k.emit('message', { ready: true }); a.send(Buffer.alloc(7 * 32_000)); k.emit('message', { id: 1, partial: '', heard: 0.5 });
   assert.ok(k.killed); assert.equal(x.kids[1].name, 'kroko'); assert.equal(x.kids.length, 2);
 });
 test('finishing never hangs, and no model says so', async (t) => {

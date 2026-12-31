@@ -52,3 +52,8 @@ test('the relay passes sound on only with the token and for this device', async 
   assert.deepEqual(await (await post('/talk/finish', who)).json(), { text: 'Hello.' });
   assert.equal((await (await fetch(url + '/state', { headers: { Authorization: 'Bearer secret' } })).json()).voice, '');
 });
+test('the reply with your words got lost: asked again, the same words come back', async () => {
+  let on; const talk = createTalk({ makeEar: (o) => { on = o; o.onProblem(''); return { send() {}, async finish() {} }; } });
+  talk.start({ client: 'a' }); on.onFinal('Hello there.'); assert.equal((await talk.finish({ client: 'a' })).text, 'Hello there.'); assert.equal((await talk.finish({ client: 'a' })).text, 'Hello there.');
+  await assert.rejects(talk.finish({ client: 'b' }), /Not listening/); talk.start({ client: 'a' }); on.onFinal('New.'); assert.equal((await talk.finish({ client: 'a' })).text, 'New.'); talk.cancel({ client: 'a' }); await assert.rejects(talk.finish({ client: 'a' }), /Not listening/);
+});
