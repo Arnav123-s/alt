@@ -11,7 +11,7 @@ export const FREE = Object.freeze([
   Object.freeze({ name: 'g2-hub', shape: 'VM.Standard.A1.Flex', shapeConfig: Object.freeze({ ocpus: 2, memoryInGBs: 12 }) }),
   Object.freeze({ name: 'g2-small', shape: 'VM.Standard.E2.1.Micro' }),
 ]);
-const SUBNET = 'g2-subnet', IMAGE = /^Canonical-Ubuntu-24\.04-Minimal-/, TASK = 'G2 Oracle', REST_MS = 15 * 60_000;
+const SUBNET = 'g2-subnet', IMAGE = /^Canonical-Ubuntu-24\.04-Minimal-/, TASK = 'G2 Oracle', REST_MS = 15 * 60_000, KEY_TRIES = 12;
 
 export const fingerprint = (key) => createHash('md5').update(createPublicKey(key).export({ type: 'spki', format: 'der' })).digest('hex').match(/../g).join(':');
 
@@ -28,10 +28,11 @@ export function signed({ method, url, body, key, keyId, now = new Date() }) {
   return { ...h, authorization: `Signature version="1",keyId="${keyId}",algorithm="rsa-sha256",headers="${names.join(' ')}",signature="${signature}"` };
 }
 
-// kind: full = no room; busy = asked too often; lost = no clear answer; bad = asking again cannot help.
+// kind: full = no room; busy = asked too often; lost = no clear answer; key = the key was not taken; bad = asking again cannot help.
 export function kindOf(status, code = '', message = '') {
   if (/out of (host )?capacity/i.test(message)) return 'full';
   if (status === 429) return 'busy';
+  if (status === 401) return 'key';
   if (status === 0 || status === 409 || status >= 500) return 'lost';
   return 'bad';
 }
@@ -69,7 +70,8 @@ export function createAsker({ config, key, sshKey, state = {}, save = () => {}, 
     const lines = [], made = [];
     if (state.restUntil > now()) return { lines: ['Resting: Oracle asked for fewer questions.'], made };
     try {
-      const have = await servers(), missing = FREE.filter((w) => !have.some((x) => x.shape === w.shape));
+      const have = await servers(); if (state.refused) { delete state.refused; save(state); }
+      const missing = FREE.filter((w) => !have.some((x) => x.shape === w.shape));
       if (!missing.length) return { done: true, lines: ['Both free servers are there.'], made };
       const places = await list('identity', '/20160918/availabilityDomains', { compartmentId: home });
       const nets = (await list('iaas', '/20160918/subnets', { compartmentId: home, displayName: SUBNET })).filter((x) => x.lifecycleState === 'AVAILABLE');
@@ -98,7 +100,9 @@ export function createAsker({ config, key, sshKey, state = {}, save = () => {}, 
     } catch (e) {
       if (!(e instanceof Refused)) throw e;
       if (e.kind === 'busy') { state.restUntil = now() + REST_MS; save(state); return { lines: [...lines, 'Oracle asked for fewer questions. Resting 15 minutes.'], made }; }
-      return { stop: e.kind === 'bad', lines: [...lines, `Oracle: ${e.message}`], made };
+      // A new key is not known everywhere at Oracle at once: some questions are refused at first. Only refusals for an hour mean a wrong key.
+      if (e.kind === 'key') { state.refused = (state.refused ?? 0) + 1; save(state); }
+      return { stop: e.kind === 'bad' || (e.kind === 'key' && state.refused >= KEY_TRIES), lines: [...lines, `Oracle: ${e.message}`], made };
     }
   }
   return { round, servers };

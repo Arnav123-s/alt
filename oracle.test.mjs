@@ -11,7 +11,7 @@ const ARM = FREE[0].shape, SMALL = FREE[1].shape;
 const FULL = [500, { code: 'InternalError', message: 'Out of host capacity.' }];
 
 async function oracle(t, { servers = [], launch = () => FULL, all, subnets = [{ id: 'net', lifecycleState: 'AVAILABLE' }] } = {}) {
-  const asked = [], o = { servers, asked, launches: () => asked.filter((a) => a.method === 'POST') };
+  const asked = [], o = { all, servers, asked, launches: () => asked.filter((a) => a.method === 'POST') };
   const s = createServer(async (req, res) => {
     let body = ''; for await (const c of req) body += c;
     const auth = req.headers.authorization ?? '', part = (n) => auth.match(new RegExp(`${n}="([^"]*)"`))?.[1];
@@ -23,7 +23,7 @@ async function oracle(t, { servers = [], launch = () => FULL, all, subnets = [{ 
     asked.push(a);
     const say = ([status, json]) => (status ? res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(json)) : req.socket.destroy());
     if (!good) return say([401, { code: 'NotAuthenticated', message: 'bad signature' }]);
-    if (all) return say(all);
+    if (o.all) return say(o.all);
     if (a.method === 'POST') return say(launch(a, o));
     if (a.path.endsWith('/instances')) return say([200, o.servers]);
     if (a.path.endsWith('/availabilityDomains')) return say([200, [{ name: 'x:AD-1' }]]);
@@ -81,8 +81,8 @@ test('Asked too often: it rests 15 minutes', async (t) => {
   const n = o.asked.length; await o.asker.round(); assert.equal(o.asked.length, n);
   o.later(16 * 60_000); await o.asker.round(); assert.ok(o.asked.length > n);
 });
-test('A wrong key, a limit or a missing network stops it', async (t) => {
-  for (const setup of [{ all: [401, { code: 'NotAuthenticated' }] }, { launch: () => [400, { code: 'LimitExceeded', message: 'limit' }] }, { subnets: [] }]) {
+test('A limit or a missing network stops it', async (t) => {
+  for (const setup of [{ launch: () => [400, { code: 'LimitExceeded', message: 'limit' }] }, { subnets: [] }]) {
     const o = await oracle(t, setup); assert.equal((await o.asker.round()).stop, true); assert.ok(o.launches().length <= 1);
   }
 });
@@ -95,4 +95,14 @@ test('It reads what Oracle shows, and nothing half', () => {
   const text = `[DEFAULT]\r\nuser=${config.user}\r\nfingerprint=${config.fingerprint}\r\ntenancy=${config.tenancy}\r\nregion=us-sanjose-1\r\nkey_file=<path to your private keyfile> # TODO\r\n`;
   assert.deepEqual(readPreview(text), { ...config, region: 'us-sanjose-1' });
   assert.equal(readPreview(text.replace(/region.*/, '')), null); assert.equal(readPreview('hello'), null);
+});
+
+// 2026-12-31: a new key was refused 3 times out of 10 in its first minutes, and one refusal ended the asking for good.
+test('A refused key is tried again; only an hour of nothing but refusals stops it', async (t) => {
+  const no = [401, { code: 'NotAuthenticated' }], o = await oracle(t, { all: no });
+  for (let i = 1; i < 12; i++) assert.ok(!(await o.asker.round()).stop, `round ${i}`);
+  o.all = null; assert.ok(!(await o.asker.round()).stop);
+  o.all = no;
+  for (let i = 1; i < 12; i++) assert.ok(!(await o.asker.round()).stop, `after a good one, round ${i}`);
+  assert.equal((await o.asker.round()).stop, true);
 });
