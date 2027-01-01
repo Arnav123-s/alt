@@ -728,3 +728,26 @@ test('Ask: you pick the AI in one chat, by touch or by voice, and it is remember
   assert.equal(say(s, 'ask Kimi why the sky is blue').effect.model, 'kimi'); assert.equal(say(s, 'ask Kimi why the sky is blue').state.model, undefined, 'only this once'); assert.match(say(s, 'use ChatGPT').state.note, /ChatGPT is not in Ask yet/); assert.equal(say(s, 'use ChatGPT').effect, null);
   assert.match(view(hit(update(boot('laptop', { laptop: on(done({ canSave: true })) }), { type: 'act', act: { do: 'go', to: { name: 'chat', device: 'laptop', agent: 'ask', page: 0 } }, now: now += 2000 }).state).state).items.map((i) => i.label).join(), /Ask more/, 'a computer that offers no choice still works');
 });
+
+// Somebody who only installed the app: no computer, no set-up.
+test('without any computer: Maps comes first and works, nothing is offered that cannot work', () => {
+  const s = start({ layout: 'laptop', devices: [{ id: 'none', name: 'No computer' }], prompts: [] }); now = 0;
+  assert.deepEqual(view(s).items.map((i) => i.label), ['Maps', 'Web', 'More', 'Close G2 Hub']); assert.match(view(s).body, /Type a place on your phone/);
+  const maps = tap(s, 'Maps').state; assert.equal(screen(maps).name, 'maps'); assert.ok(!view(maps).items.some((i) => /^Say/.test(i.label)));
+  const hint = tap(maps, 'Type a place'); assert.equal(hint.effect, null); assert.equal(screen(hint.state).name, 'maps', 'the box on the phone stays open'); assert.equal(hint.state.note, 'Type it in G2 Hub on your phone');
+  const typed = update(maps, { type: 'send', device: 'none', agent: 'maps', text: 'Field Museum', now: now += 2000 }); assert.deepEqual(typed.effect, { do: 'places', device: 'none', text: 'Field Museum' });
+  const web = tap(s, 'Web').state; assert.ok(!view(web).items.some((i) => /^Say/.test(i.label)));
+  assert.match(view(tap(s, 'More').state).body, /your own computer and your own AI/); assert.equal(tap(s, 'Close G2 Hub').effect.do, 'exit');
+});
+test('an own AI has no plan to show, and that is not called unknown', () => {
+  const ask = ai({ id: 'ask', name: 'Ask', chat: true, quick: true, by: 'own', usage: null, models: [{ id: 'own', name: 'Claude', about: 'Your own AI' }] }), s = boot('laptop', { laptop: on(ask) }), at = view(update(s, { type: 'move', index: view(s).items.findIndex((i) => i.label === 'Ask'), now: 1 }).state);
+  for (const v of [at, view(tap(s, 'Ask').state)]) assert.doesNotMatch(JSON.stringify(v), /[Pp]lan used|undefined|null\b.*%/);
+});
+test('a name or sign longer than its box is cut, so the lens never shows a scroll bar', () => {
+  const name = 'Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch Railway Station and Visitor Centre, north side';
+  for (const v of [{ items: [], about: name, body: `${name} `.repeat(6) }, { items: [{ label: name }], pick: 0, about: name, body: `${name} `.repeat(6) }]) for (const t of draw({ header: 'x', right: '', ...v }, 'laptop').textObject) assert.ok(lineCount(t.content, { width: t.width - 8 }) * 27 <= t.height, t.containerName);
+});
+
+test('every made-up screen is the one its name says', () => {
+  for (const [name, title] of [['talk-options', 'Options'], ['note', 'Listen'], ['notes', 'Notes'], ['maps', 'Maps'], ['homes', 'Homes'], ['web', 'Web'], ['chats', 'T3 Code'], ['ask-models', 'Which AI']]) assert.match(view(sceneOf(name)).title, new RegExp(`^${title}`), name);
+});

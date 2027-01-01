@@ -31,18 +31,20 @@ export function draw(v, layout) {
   const right = pxTruncate(v.right, 270), left = pxTruncate(v.header, W - 8 - (right ? getTextWidth(right) + SPARE + 15 : 0));
   const top = [text(1, 'touch', 0, 0, W, TOP, ' ', { isEventCapture: 1 }), text(2, 'header', 0, 0, W, TOP, right ? left + push(right, W - 8 - SPARE - getTextWidth(left), 1) : left, dim)];
   if (v.map) return map(v, top);
+  // Names and road signs from the map can be any length: a box that overflows gets a scroll bar on the lens.
+  const about = (width) => pxTruncate(v.about, width - 8 - SPARE), body = (width, rows) => fit(v.body, width, rows);
   const page = (...more) => ({ containerTotalNum: top.length + more.length, textObject: [...top, ...more] });
   if (v.now) return page(...now(v.now));
   if (v.drawing) return drawing(v, top);
   if (v.chat) return page(...chat(v));
-  if (v.buttons) return page(text(5, 'about', 0, TOP, W, tall(1), v.about, dim), text(6, 'body', 0, BODY, W, tall(6), v.body), ...v.items.map((it, i, all) => {
+  if (v.buttons) return page(text(5, 'about', 0, TOP, W, tall(1), about(W), dim), text(6, 'body', 0, BODY, W, tall(6), body(W, 6)), ...v.items.map((it, i, all) => {
     const w = Math.floor((W - 8 * (all.length - 1)) / all.length), on = i === v.pick;
     return text(10 + i, `button${i}`, i * (w + 8), H - 42, w, 40, centre(on ? `> ${it.label}` : it.label, w - 12), { ...edge, textColor: on ? BRIGHT : DIM });
   }));
-  if (!v.items.length) return page(text(5, 'about', 0, TOP, W, tall(1), v.about, dim), text(6, 'body', 0, BODY, W, tall(7), v.body));
-  if (layout === 'phone') return page(text(5, 'about', 0, TOP, W, tall(1), v.about, dim), text(6, 'body', 0, BODY, W, tall(3), v.body), ...rows(v, 0, H - tall(4), W, 4));
+  if (!v.items.length) return page(text(5, 'about', 0, TOP, W, tall(1), about(W), dim), text(6, 'body', 0, BODY, W, tall(7), body(W, 7)));
+  if (layout === 'phone') return page(text(5, 'about', 0, TOP, W, tall(1), about(W), dim), text(6, 'body', 0, BODY, W, tall(3), body(W, 3)), ...rows(v, 0, H - tall(4), W, 4));
   const x = 212;
-  return page(...rows(v, 0, TOP, x - 12, 8), text(5, 'about', x, TOP, W - x, tall(1), v.about, dim), text(6, 'body', x, BODY, W - x, tall(7), v.body));
+  return page(...rows(v, 0, TOP, x - 12, 8), text(5, 'about', x, TOP, W - x, tall(1), about(W - x), dim), text(6, 'body', x, BODY, W - x, tall(7), body(W - x, 7)));
 }
 
 // A drawing that came with an answer: four pictures side by side, below the top line.

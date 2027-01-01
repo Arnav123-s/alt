@@ -71,7 +71,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       else {
         const p = versions.programFor(v); console.log(`\nThis computer: ${p === 'newest' ? versions.newest() : p} ...`); await change(p, versions, home); console.log('  done');
         for (const o of JSON.parse(read(join(home, 'versions', 'others.json'), '[]'))) { const r = spawnSync('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', o.ssh, `cd ${o.dir} && node versions.mjs use ${p}`], { encoding: 'utf8', windowsHide: true, timeout: 120_000 }); console.log(`${o.name}: ${r.status === 0 ? 'done' : 'not changed. It is off, or cannot be reached. It can stay as it is.'}`); }
-        const id = JSON.parse(readFileSync(join(here, 'app', 'app.json'), 'utf8')).package_id, r = spawnSync(`evenhub promote ${v} --to beta --package-id ${id}`, { shell: true, encoding: 'utf8', windowsHide: true, timeout: 60_000 });
+        const id = JSON.parse(read(join(home, 'config.json'), '{}')).packageId ?? JSON.parse(readFileSync(join(here, 'app', 'app.json'), 'utf8')).package_id, r = spawnSync(`evenhub promote ${v} --to beta --package-id ${id}`, { shell: true, encoding: 'utf8', windowsHide: true, timeout: 60_000 });
         console.log(r.status === 0 ? `\nThe phone app: ${v} is on Beta.\nNow on the phone: Even app, Me, Beta tester, Install.` : `\nThe phone app was not changed. ${/log ?in|signed/i.test(r.stdout + r.stderr) ? 'Use "Sign in to Even", then try again.' : (r.stderr || r.stdout).trim().slice(0, 200)}`);
       }
     } else show();

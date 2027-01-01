@@ -160,7 +160,7 @@ const usedLong = (x) => [`Strong answers today: ${x.used} of ${x.of}.`, x.plan ?
 // Ask is one chat with several AIs. Yours is the one you picked; the strong one answers best, but only so often a day.
 const mindOf = (s, a, which = s.model) => a?.models?.find((m) => m.id === which) ?? a?.models?.[0], strongMind = (a) => a?.models?.find((m) => m.strong), part = (x) => (x?.plan ? `plan ${Math.max(...Object.values(x.plan))}%` : '');
 const mindTitle = (s, a) => { const m = mindOf(s, a, a.status === 'busy' ? a.by : s.model); return m ? [a.name, m.name, m.strong && a.usage ? usedShort(a.usage) : part(a.usage)].filter(Boolean).join('   ') : a.name; };
-const planUsed = (x) => usedLong({ used: 0, of: 0, ...x }).split('\n')[1];
+const planUsed = (x) => (x ? usedLong({ used: 0, of: 0, ...x }).split('\n')[1] : ''); // null: an AI of your own, whose use is not known here
 
 // Opening a chat AI starts a new chat, like opening an app. It never throws away
 // an answer you have not seen, or one still coming. Coding agents always keep their thread.
@@ -238,6 +238,17 @@ function pageOf(s, d) {
   const n = approvals(s).length;
   const base = { title: '', items: [], body: '', menu: [] };
   const agents = s.status[d.id]?.online ? s.status[d.id].agents : [];
+  if (at.name === 'home' && !s.devices.some((x) => x.url)) {
+    // No computer was ever joined: what the phone does by itself, and nothing that cannot work.
+    const map = s.nav ? { do: 'go', to: [{ name: 'maps', device: s.nav.device }, { name: 'map', device: s.nav.device }] } : go('maps', { device: d.id });
+    return { ...base, title: 'G2 Hub', items: [
+      { label: 'Maps', act: map, tell: { about: s.nav?.done ? 'You are there' : s.nav ? (s.nav.route ? 'Guiding you' : 'Finding the way') : 'Directions', body: s.nav ? `${s.nav.to.name}\n\nTap to go back to it.` : 'Type a place on your phone, then follow the way here.' } },
+      ...(s.nav ? [{ label: 'Stop the route', act: { do: 'unroute', device: s.nav.device }, tell: { about: 'Ends the directions', body: s.nav.to.name } }] : []),
+      { label: 'Web', act: go('web', { device: d.id }), tell: { about: 'Search and Wikipedia', body: 'Type on your phone what to find. Pages come as words.' } },
+      { label: 'More', act: go('info', { title: 'With your computer', text: 'Listen, Ask, Notes and T3 Code use your own computer and your own AI.\n\nOpen G2 Hub on your phone: it says how to join one. Maps then also takes spoken places.' }), tell: { about: 'Listen, Ask, Notes, T3 Code', body: 'These need your own computer. Your phone says how.' } },
+      { label: 'Close G2 Hub', act: { do: 'close' }, tell: { about: 'Or double tap on this page', body: s.nav && !s.nav.done ? 'The directions stop.' : 'Nothing is running.' } },
+    ] };
+  }
   if (at.name === 'home') {
     // T3 Code may live on another computer than the one that listens.
     const ready = (x) => s.status[x.id]?.online && s.status[x.id].agents.find((a) => a.id === 't3')?.ready, desk = [d, ...s.devices].find(ready) ?? d;

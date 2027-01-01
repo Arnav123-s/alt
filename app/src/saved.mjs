@@ -48,7 +48,7 @@ export function savedPage(s, at, base, { place, canSay }) {
   return { ...base, title: 'Which name?', about: 'Pick one, or say your own', items: [
     ...(p ? [] : home ? (free ? [tag('Home')] : []) : [free ? tag('Home', true) : { label: 'Another home', act: go('label', { device, home: true, spot: at.spot }), tell: { about: 'Goes under Homes', body: '' } }]),
     ...(home ? HOMES : OTHERS).map((t) => tag(t)),
-    { label: 'Say a name', key: 'say', act: { do: 'where' }, tell: canSay ? { about: 'Your own words', body: 'Like: Mom, or Room 214.' } : { about: 'Needs a computer', body: 'None is on. Type the name in G2 Hub on your phone instead.' } }] };
+    { label: s.devices.some((x) => x.url) ? 'Say a name' : 'Type a name', key: 'say', act: { do: 'where' }, tell: canSay ? { about: 'Your own words', body: 'Like: Mom, or Room 214.' } : s.devices.some((x) => x.url) ? { about: 'Needs a computer', body: 'None is on. Type the name in G2 Hub on your phone instead.' } : { about: 'Your own words', body: 'In G2 Hub on your phone. Leave this page open.' } }] };
 }
 // Null: not about saved places.
 export function savedDo(s, e, { at, moved }) {
@@ -67,7 +67,8 @@ export function savedDo(s, e, { at, moved }) {
     const spot = { name: '', lat: e.here.lat, lon: e.here.lon }, home = s.places.find((p) => p.tag === 'Home');
     if (e.tag) return saveAs(spot, e.tag, e.home);
     if (e.home && (!group(s, true).length || (home && metres(home, spot) < 150))) return saveAs(spot, 'Home', true);
-    return moved({ stack: [...s.stack, { name: 'label', device: at.device, home: !!e.home, spot }] });
+    // The phone may need seconds to find you. If you went on meanwhile, or tapped twice, no page opens over what you look at now.
+    return at.name === 'saved' ? moved({ stack: [...s.stack, { name: 'label', device: at.device, home: !!e.home, spot }] }) : { state: { ...s, note: '' }, effect: null };
   }
   return null;
 }

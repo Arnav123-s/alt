@@ -1,5 +1,5 @@
 // Made-up screens for the gallery and the layout test. Nothing here is real.
-import { start, update } from './core.mjs';
+import { start, update, view } from './core.mjs';
 let now = 0;
 const devices = [{ id: 'hp', name: 'HP', url: 'x' }, { id: 'dell', name: 'Dell', url: 'y' }];
 const does = (s, e) => update(s, { now: now += 2000, ...e }).state;
@@ -17,7 +17,9 @@ const said = (...t) => t.map((text, n) => ({ n, text }));
 const talk = (o) => ({ live: { on: true, demo: false, kept: true, cues: true, paused: false, hearing: true, finishing: false, seconds: 1500, problem: '', thinking: false, lines: said('So when interest rates go up, bond prices drop, and the yield moves the other way.'), partial: 'wait, why do they drop?',
   cards: [card('answer', 1, 'Why do they drop?', 'New bonds pay more interest than old ones. Nobody wants an old 2% bond at full price when a new one pays 5%, so its price falls.', { more: 'If you keep the bond to the end, you still get your full money back.', source: 'Economics 3 Dec' }), card('cue', 2, 'Yield', 'What a bond pays you each year, as a share of its price.')], note: '# Bonds\n\n**Prices and rates move in opposite ways.**\n- Yield is the yearly pay as a share of the price\n- Homework: problems 4 to 9, due Monday', label: 'Economics', ...o }, setup: '' });
 const inTalk = (o, settings) => data(does(boot(settings ?? {}, t3(), ask(), strong()), { type: 'resume', device: 'hp' }), 'live:hp', talk(o));
-const options = tap(down(does(inTalk(), { type: 'back' }), 5)), list = tap(inTalk());
+// By name, not by counting: a new row on Home once made this the page of Notes.
+const to = (s, label) => { for (let i = 0; i < 12 && view(s).items[view(s).pick]?.label !== label; i++) s = down(s, 1); return s; };
+const options = tap(to(does(inTalk(), { type: 'back' }), 'Options')), list = tap(inTalk());
 const sessions = [['notes', 'Notes app', true], ['trip', 'Trip plan'], ['essay', 'Essay ideas'], ['physics', 'Physics help'], ['web', 'Website'], ['long', 'A very long session name that cannot fit'], ['x', 'Budget'], ['y', 'Garden']].map(([id, title, waiting = false]) => ({ id, title, waiting, folder: 'Notes', mine: true }));
 const REPLY = 'Three ideas that fit the question. The strongest is the second one, because you can prove it with two sources you already have.';
 const inList = (o, settings) => data(tap(down(boot(settings ?? {}, t3(o), ask()), 1)), 'sessions:hp:t3', sessions);
@@ -29,6 +31,8 @@ const both = { ...choices, ais: [{ ...choices.ais[0], modes: [{ id: 'auto', name
 const full = data(tap(inList()), 'choices:hp', both), wide = { ...full, devices: [...full.devices, { id: 'dell', name: 'Dell', kind: 'laptop' }], status: { ...full.status, dell: { ...full.status.hp } } };
 const need = { requestId: 'r', tool: 'Run', detail: 'npm install date-fns', folder: 'Notes', canAllow: true, always: 'acceptForSession', secondsLeft: null };
 const home = boot({}, t3({ status: 'busy' }), ask(), strong());
+// Somebody who only installed the app, with no computer.
+const alone = { ...start({ devices: [{ id: 'none', name: 'No computer' }], prompts: [] }), clock: '10:42', battery: 82 }, mapsAlone = tap(alone), webAlone = tap(down(alone, 1)), moreAlone = tap(down(alone, 2));
 const BALL = { status: 'done', asked: 'How far does a ball go at 20 m/s, 30 degrees up?', reply: 'About 35 metres, and it gets about 5.1 metres high.\n\nSpeed up: 20 x sin 30 = 10 m/s\nTime in the air: 2 x 10 / 9.81 = 2.04 s\nDistance: 17.3 m/s x 2.04 s = 35.3 m\n\nFrom: general knowledge' };
 export const SKETCH = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 280" width="560" height="280" fill="none" font-family="sans-serif"><path d="M40 230 H530 M60 230 Q280 -50 500 230 M280 90 V230" stroke="white" stroke-width="3"/><text fill="white" x="295" y="165" font-size="24">5.1 m</text><text fill="white" x="245" y="262" font-size="24">35.3 m</text><text fill="white" x="110" y="218" font-size="24">30\u00b0</text></svg>';
 const inAsk = (which, o, page = 0) => { const s = boot(which === 'strong' ? { model: 'kimi' } : {}, t3(), ask({ canSave: true, ...(which === 'strong' && { by: 'kimi' }), ...o }), strong()); return { ...s, stack: [{ name: 'home', key: 'Ask' }, { name: 'chat', device: 'hp', agent: 'ask', page }] }; };
@@ -59,7 +63,7 @@ const wish = does(does(shelfPage, { type: 'order', text: 'find my notes about wh
 export const scenes = [
   ['notes', down(shelfPage, 2)], ['notes-label', tap(down(shelfPage, 2))], ['notes-found', wish], ['notes-none', does(noted(boot({}, t3(), ask())), { type: 'notes', what: 'list', value: { notes: [] } })], ['notes-open', openOne], ['notes-asking', { ...openOne, talk: { phase: 'listening', text: 'why are leaves green and not black' } }], ['notes-answer', does(openOne, { type: 'send', agent: 'note', device: 'hp', text: 'Why are leaves green?' })], ['notes-in-a-talk', opened(noted(inTalk()), 'c')],
   ['web', web], ['web-found', found], ['web-page', readPage], ['web-browsed', browsed], ['web-list', down(tap(browsed), 1)],
-  ['home', home], ['home-t3', down(home, 1)], ['home-off', does(home, { type: 'status', device: 'hp', value: { online: false } })],
+  ['home', home], ['home-alone', alone], ['maps-alone', mapsAlone], ['web-alone', webAlone], ['more-alone', moreAlone], ['home-t3', down(home, 1)], ['home-off', does(home, { type: 'status', device: 'hp', value: { online: false } })],
   ['drive-few', { ...drive, mapWords: '', here: { ...drive.here, speed: 10 }, nav: { ...drive.nav, route: { ...drive.nav.route, cameras: [] } } }], ['drive-few-left', { ...drive, mapWords: '', side: 'left', here: { ...drive.here, speed: 10 }, nav: { ...drive.nav, route: { ...drive.nav.route, cameras: [] } } }],
   ['talk', inTalk()], ['talk-start', inTalk({ cards: [], lines: [], partial: '', seconds: 3 })], ['talk-no-subtitles', { ...inTalk(), subs: false }], ['talk-list', down(list, 3)], ['talk-strong', down(list, 1)], ['talk-strong-thinking', inTalk({ strong: true, thinking: true })], ['talk-paused-list', tap(inTalk({ paused: true }))], ['talk-deleting', tap(down(list, 3))], ['talk-resting', data(tap(down(list, 5)), 'x', 1)],
   ['talk-problem', inTalk({ hearing: false, problem: 'Hearing stopped. Starting it again.' })], ['focus-answer', does(inTalk(), { type: 'swipe', by: -1 })], ['focus-words', down(inTalk(), 1)], ['home-talk', does(inTalk(), { type: 'back' })], ['talk-options', down(options, 1)],

@@ -16,6 +16,7 @@ import { createShelf } from './shelf.mjs';
 import { createEars } from './hear.mjs';
 import { createHermes, hermesProfiles } from './hermes.mjs';
 import { createAsk } from './ask.mjs';
+import { minds } from './minds.mjs';
 import { createPlan } from './plan.mjs';
 import { asDocx } from './docx.mjs';
 import { createMaps } from './maps.mjs';
@@ -578,9 +579,9 @@ Answer in plain text under 60 words, answer first, no markdown. Just talk: do no
   const saved = store.recover();
   if (saved) console.log(`${saved} unfinished talk(s) from before are now in Obsidian.`);
   // The strong one: its own agent and its own folder, shared by "Ask strong" and a strong answer in Listen. Every question is a new conversation.
-  const best = { model: 'kimi-k3.1-pro', effort: 'high', perDay: 30, ...config.strong };
-  const thinker = createHermes({ log: log('hermes for kimi'), profile: helper('strong'), cwd: room('strong'), model: `opencode-go:${best.model}`, effort: best.effort, freshAfter: 1 });
-  const plan = createPlan({ file: join(home, 'strong.json'), profile: answer, perDay: best.perDay });
+  const { first, more, strong: best } = minds(config);
+  const thinker = best && createHermes({ log: log(`hermes for ${best.id}`), profile: helper('strong'), cwd: room('strong'), model: best.model, effort: best.effort, freshAfter: 1 });
+  const plan = best && createPlan({ file: join(home, 'strong.json'), profile: answer, perDay: best.perDay });
   const live = createLive({
     log: log('listen'), strong: noHermes() ? null : thinker, plan, ...config.live, makeEar: ears.makeEar, answerer, noter, demo: makeDemo(), memory, store, ready: () => ears.ready() || noHermes(),
     fixer: config.fixWords ? { ask: (t, o) => noter.ask(FIX + t, o), warm() {} } : null,
@@ -589,12 +590,11 @@ Answer in plain text under 60 words, answer first, no markdown. Just talk: do no
   const tor = config.tor === false ? null : createTor({ exe: process.platform === 'win32' ? join(home, 'tor', 'tor.exe') : '/usr/bin/tor', dir: join(home, 'tor') });
   // Browses the web for you, on the cheapest model that did it well. It reads pages through Tor, and gets nothing of yours but the question.
   const browse = createAsk({ log: log('browse'), id: 'browse', name: 'Browse', hermes: createHermes({ log: log('hermes for browse'), profile: helper('browse'), cwd: room('browse'), conversations: 2, ...config.browse }), ready: () => noHermes() || (tor?.can() ? '' : 'Tor is not on this computer yet.'), open: (q) => tor.page(q), prepare: () => tor.ready().catch(() => {}), ms: 180_000, callMs: 75_000 });
-  const strong = createAsk({ log: log('ask'), id: 'strong', name: 'Ask strong', helper: browse, hermes: thinker, plan, store, memory, ready: noHermes, ms: 300_000 });
+  const strong = best && createAsk({ log: log('ask'), id: 'strong', name: 'Ask strong', helper: browse, hermes: thinker, plan, store, memory, ready: noHermes, ms: 300_000 });
   // One chat, and you pick the AI. Another one (ChatGPT, once Hermes is signed in to it) is one more line in "models" in the private settings.
-  const own = [{ id: 'deepseek', name: 'DeepSeek', about: 'Thinks longer', model: 'opencode-go:deepseek-v4.1-flash', effort: 'max' }, ...(config.models ?? [])].filter((m) => /^[a-z0-9-]{1,30}$/.test(m.id ?? '') && m.name && m.model);
-  const models = [{ id: 'muse', name: 'Muse', about: 'Quick, for everyday', hermes: createHermes({ log: log('hermes for muse'), profile: helper('ask'), cwd: room('ask'), effort: 'high', hedgeMs: 0, ...config.ask }), ms: 90_000 },
-    ...own.map((m) => ({ id: m.id, name: m.name, about: m.about, ms: 300_000, hermes: createHermes({ log: log(`hermes for ${m.id}`), profile: helper('ask'), cwd: room(`ask-${m.id}`), model: m.model, effort: m.effort ?? '' }) })),
-    { id: 'kimi', name: best.name ?? 'Kimi', about: 'The strongest, and it draws', hermes: thinker, plan, ms: 300_000 }];
+  const models = [{ ...first, hermes: createHermes({ log: log(`hermes for ${first.id}`), profile: helper('ask'), cwd: room('ask'), effort: first.effort, hedgeMs: 0, ...config.ask }), ms: 90_000 },
+    ...more.map((m) => ({ id: m.id, name: m.name, about: m.about, ms: 300_000, hermes: createHermes({ log: log(`hermes for ${m.id}`), profile: helper('ask'), cwd: room(`ask-${m.id}`), model: m.model, effort: m.effort ?? '' }) })),
+    ...(best ? [{ id: best.id, name: best.name, about: best.about, hermes: thinker, plan, ms: 300_000 }] : [])];
   const ask = createAsk({ log: log('ask'), models, usage: plan, helper: browse, store, memory, ready: noHermes, near: () => (live.view().live?.on && !live.view().live.demo && answerer.free() ? answerer : null) });
   // Hearing its name already wakes the helper, for an order in words our own rules do not know.
   let warmed = 0;

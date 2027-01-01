@@ -38,6 +38,7 @@ export function mapsPage(s, at, base) {
     if (s.talk) return { ...base, title: 'Where to?', body: '', chat: { asked: '', said: s.talk.text || ' ', bar: { starting: 'Starting microphone...', listening: s.talk.hold ? 'Say a place. Lift your finger when done' : 'Say a place, then tap', checking: 'One moment...' }[s.talk.phase] ?? '' } };
     return { ...base, title: s.priv ? (s.bare || !helps(s) ? 'Maps   not private now' : 'Maps   private') : 'Maps', about: 'Say a place, or pick one', items: [
       ...(nav ? [{ label: 'Show the route', act: go('map', { device }), tell: { about: nav.to.name, body: 'Still guiding you.' } }, { label: 'Stop the route', act: { do: 'unroute', device }, tell: { about: nav.to.name, body: 'Ends the directions.' } }] : []),
+      !s.devices.some((x) => x.url) ? { label: 'Type a place', act: { do: 'where' }, tell: { about: 'A place or an address', body: 'In G2 Hub on your phone. Leave this page open.' } } :
       { label: 'Say where', act: { do: 'where' }, tell: ears(s, at) ? { about: 'Say a place or an address', body: 'Then pick the right one.' } : { about: 'Needs a computer', body: 'None is on. Type the place in G2 Hub on your phone instead.' } },
       { label: `By: ${s.by}`, key: 'by', act: { do: 'by' }, tell: { about: 'Tap to change', body: { drive: 'Speed, limits and fixed cameras. No live traffic. Keep your eyes on the road.', transit: 'Trains, buses and trams.' }[s.by] ?? 'Walk, bike, drive or transit.' } },
       ...(s.by === 'drive' ? [{ label: `Avoid: ${s.avoid}`, key: 'avoid', act: { do: 'avoid' }, tell: { about: 'Tap to change', body: 'Nothing, tolls or highways.' } }] : []),
@@ -145,7 +146,7 @@ export function mapsUpdate(s, e, { at, moved }) {
   if (e.type === 'corner') { const places = s.places.map((p) => (p.tag === e.place.tag && p.lat === e.place.lat && p.lon === e.place.lon ? { ...p, ...e.more } : p)); return { state: { ...s, places }, effect: { do: 'save', places } }; }
   const kept = savedDo(s, e, { at, moved }); if (kept) return kept;
   if (e.type === 'extras') return s.nav?.route?.id === e.id ? { state: { ...s, nav: { ...s.nav, route: { ...s.nav.route, limits: e.limits, cameras: e.cameras } } }, effect: null } : same;
-  if (e.type === 'send' && e.agent === 'maps') return { ...moved({ talk: null, data: { ...s.data, [`places:${e.device}`]: undefined }, stack: [...s.stack, { name: 'places', device: e.device, text: placeWords(e.text) || e.text }] }), effect: { do: 'places', device: e.device, text: e.text } };
+  if (e.type === 'send' && e.agent === 'maps') return { ...moved({ talk: null, data: { ...s.data, [`places:${e.device}`]: undefined }, stack: [...(s.stack.some((x) => x.name === 'maps') ? s.stack.slice(0, s.stack.findIndex((x) => x.name === 'maps') + 1) : s.stack), { name: 'places', device: e.device, text: placeWords(e.text) || e.text }] }), effect: { do: 'places', device: e.device, text: e.text } };
   if (SAYS.includes(at.name) && ['hold', 'lift'].includes(e.type)) {
     const device = ears(s, at); if (e.type === 'hold' && !s.talk && !device) return { state: { ...s, note: TYPE, since: e.now }, effect: null };
     const to = { do: 'talk', device: s.talk ? at.device : device, agent: at.name };
@@ -167,7 +168,7 @@ export function mapsUpdate(s, e, { at, moved }) {
 }
 export function mapsAct(s, a, e, { at, moved }) {
   const spot = s.stack.findIndex((x) => x.name === 'maps'), root = () => (spot < 0 ? [{ name: 'home', key: 'Maps' }] : s.stack.slice(0, spot + 1));
-  if (a.do === 'where') { const device = ears(s, at); return !device ? moved({ note: TYPE }) : { ...moved({ stack: [...s.stack.slice(0, -1), { ...at, device }], talk: { phase: 'starting', text: '' } }), effect: { do: 'talk', what: 'start', device, agent: at.name } }; }
+  if (a.do === 'where') { const device = ears(s, at); return !device ? moved({ note: s.devices.some((x) => x.url) ? TYPE : 'Type it in G2 Hub on your phone' }) : { ...moved({ stack: [...s.stack.slice(0, -1), { ...at, device }], talk: { phase: 'starting', text: '' } }), effect: { do: 'talk', what: 'start', device, agent: at.name } }; }
   if (a.do === 'by') { const by = next(WAYS, s.by); return { ...moved({ by }), effect: { do: 'save', by } }; }
   if (a.do === 'priv') { const priv = !s.priv; return { ...moved({ priv, bare: false }), effect: { do: 'save', priv } }; }
   const kept = savedDo(s, a, { at, moved }); if (kept) return kept;

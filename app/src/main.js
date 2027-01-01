@@ -51,7 +51,6 @@ async function paint() {
   const t = new Date();
   state = { ...state, clock: `${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}` };
   const v = view(state);
-  if (!devices.length) { v.header = 'G2 Hub'; v.items = []; v.about = 'Almost ready'; v.menu = []; v.now = v.chat = undefined; v.body = 'Open G2 Hub on your phone and fill in your computer once.'; }
   // An answer you have had time to read goes dim, so it does not glow in your view. Any touch or news lights it again.
   if (v.chat && !v.chat.said) { if (read.body !== v.body) read = { body: v.body, at: Date.now() }; const left = Math.max(read.at, state.since ?? 0) + READ_MS - Date.now(); v.quiet = left <= 0; clearTimeout(fading); if (left > 0) fading = setTimeout(render, left + 50); }
   const page = draw(v, state.layout);
@@ -192,7 +191,7 @@ bridge.onAppLocationChanged((l) => { if (!walking) arrive(position(l)); });
 async function watch(on) {
   if (on === watching) return;
   watching = on;
-  if (on) { if (!await bridge.startAppLocationUpdates({ accuracy: AppLocationAccuracy.High, distanceFilter: 3, intervalMs: 1000 })) watching = false; } else await bridge.stopAppLocationUpdates();
+  if (on) { if (!await Promise.resolve(bridge.startAppLocationUpdates({ accuracy: AppLocationAccuracy.High, distanceFilter: 3, intervalMs: 1000 })).catch(() => false)) watching = false; } else await bridge.stopAppLocationUpdates();
 }
 // fresh: for saving a place. Twenty seconds ago you may have been round the corner.
 async function whereNow(fresh = false) {
@@ -250,6 +249,7 @@ const secret = byPrivate({
 });
 const secretMaps = createMaps({ fetch: secret, keep: 20, houses: false, patience: 10 }), quiet = hidden({ maps: secretMaps, get: secret, places: () => state.places });
 const corners = cornered({ places: () => state.places, choose: quiet.choose, save: (place, more) => act({ type: 'corner', place, more }) });
+// An app for everybody has to say who it is to the route service, which asks for that.
 const maps = createMaps({ keep: 20, houses: false }), NAMED = { find: 'places', nearby: 'places', transit: 'trips' };
 // Web: the search and Wikipedia by the phone itself (through Tor when Private is on). Another site does not let an app read it,
 // so a computer does, always through Tor: the site sees neither the phone nor the house.
@@ -715,11 +715,12 @@ function measure() {
 bridge.onDeviceStatusChanged(battery);
 bridge.getDeviceInfo().then((d) => battery(d?.status), () => {});
 // No new position for a while, on the way: say so instead of showing an old one as true.
-setInterval(() => { const old = Date.now() - fixed > 30_000; if (state.nav?.route && !walking && !state.nav.done && (old || state.nav.trip) && (!state.hereOld || state.nav.trip)) { state = update(state, { type: 'nowhere', old, now: Date.now() }).state; render(); } }, 5000);
+setInterval(() => { const old = Date.now() - fixed > 30_000; if (state.nav?.route && !walking && !state.nav.done && (old || state.nav.trip) && (!state.hereOld || state.nav.trip)) { state = update(state, { type: 'nowhere', old, now: Date.now() }).state; keepRoute(); render(); } }, 5000);
 render();
-if (devices.length) {
+// Also without any computer: Maps and Web work from the phone alone.
+{
   poll(); setInterval(() => { if (eager() || Date.now() - polled >= SLOW_MS) poll(); }, 1000); setInterval(pollLive, 700);
-  const nav = saved.nav, good = nav && devices.some((d) => d.id === nav.device) && Date.now() < (nav.trip ? nav.trip.end + 1_800_000 : nav.since + 6 * 3_600_000);
+  const nav = saved.nav, good = nav && state.devices.some((d) => d.id === nav.device) && Date.now() < (nav.trip ? nav.trip.end + 1_800_000 : nav.since + 6 * 3_600_000);
   const again = placeAgain(saved.at, state.devices, Date.now());
   if (good) act({ type: 'guide', nav }); else if (again) act({ type: 'reopen', stack: again });
   resumeLive();

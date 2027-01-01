@@ -40,3 +40,7 @@ test('names: nothing is lost, nothing is broken', () => {
   assert.equal(label('  x'.repeat(40)).length <= 24, true); assert.equal(label('...'), ''); assert.equal(called([MOM], 'the zoo'), undefined);
   assert.deepEqual(['Second home', "Mom's house", 'Home Depot', 'Opera house', 'Home 2'].map(homely), [true, true, false, false, true]);
 });
+test('the position comes late: tapped twice, or already somewhere else, and no page opens over it', () => {
+  const s = pick(pick(at([HOME]), 'Places').state, 'Save this spot').state, once = does(s, { type: 'spot', here: B, home: false }).state; assert.equal(screen(once).name, 'label');
+  assert.equal(does(once, { type: 'spot', here: B, home: false }).state.stack.length, once.stack.length, 'twice'); const away = does(s, { type: 'back' }).state; assert.equal(screen(does(away, { type: 'spot', here: B, home: false }).state).name, 'maps');
+});

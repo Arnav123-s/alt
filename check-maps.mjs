@@ -3,6 +3,7 @@
 // "node check-maps.mjs drive losing" loses every seventh map picture, as a poor Bluetooth link may: the map must keep gliding.
 // "node check-maps.mjs alone" (or "drive alone") has no computer to help: it takes the call and never says a word, as a
 // sleeping laptop does. The phone must do everything itself, and at once.
+// "none" (or "drive none") is a phone that never joined a computer: somebody who only installed the app.
 // "drive arrow" (also with "fast" or "losing") is the still arrow for driving: only a few pictures, and none that glides.
 // "slow" at the end makes the app's processor four times slower than this laptop, as a phone may be.
 // Uses two landmarks, never your own position. Its own ports. About a minute.
@@ -15,7 +16,7 @@ import { join } from 'node:path';
 import { MAP } from './app/src/minimap.mjs';
 import { dim, lit, mapOnly, route } from './see.mjs';
 
-const LOSING = process.argv.includes('losing'), ARROW = process.argv.includes('arrow'), ALONE = process.argv.includes('alone'), SLOW = process.argv.includes('slow'), FAST = process.argv.includes('fast'), CDP = 9335, here = import.meta.dirname, CAR = process.argv[2] === 'drive', RELAY = CAR ? 3464 : 3463, SCREENS = CAR ? 5179 : 5176, SIM = CAR ? 9896 : 9897, HOW = `${ALONE ? 'alone-' : ''}${FAST ? 'fast' : CAR ? 'drive' : 'maps'}`, sim = `http://127.0.0.1:${SIM}/api`, token = 'check-only-'.padEnd(64, '0');
+const LOSING = process.argv.includes('losing'), ARROW = process.argv.includes('arrow'), NONE = process.argv.includes('none'), ALONE = NONE || process.argv.includes('alone'), SLOW = process.argv.includes('slow'), FAST = process.argv.includes('fast'), CDP = 9335, here = import.meta.dirname, CAR = process.argv[2] === 'drive', RELAY = CAR ? 3464 : 3463, SCREENS = CAR ? 5179 : 5176, SIM = CAR ? 9896 : 9897, HOW = `${NONE ? 'none-' : ALONE ? 'alone-' : ''}${FAST ? 'fast' : CAR ? 'drive' : 'maps'}`, sim = `http://127.0.0.1:${SIM}/api`, token = 'check-only-'.padEnd(64, '0');
 const home = mkdtempSync(join(tmpdir(), 'g2-maps-')), all = [], wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const start = (command, cwd) => { const c = spawn(command, { cwd, shell: true, windowsHide: true, stdio: 'ignore', env: { ...process.env, G2_HUB_HOME: home, ...(SLOW && { WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP}`, WEBVIEW2_USER_DATA_FOLDER: join(home, 'web') }) } }); all.push(c); return c; };
 const up = async (url, options) => { for (let i = 0; i < 100; i++) { if (await fetch(url, options).then((r) => r.ok, () => false)) return; await wait(250); } throw new Error(`${url} did not start`); };
@@ -23,7 +24,7 @@ const press = async (action, ms = 1300) => { await fetch(`${sim}/input`, { metho
 const shot = async (name) => { const p = Buffer.from(await (await fetch(`${sim}/screenshot/glasses`)).arrayBuffer()); writeFileSync(join(here, 'shots', `${name.replace('maps', HOW)}.png`), p); return p; };
 mkdirSync(join(here, 'shots'), { recursive: true }); mkdirSync(join(home, 'work'));
 writeFileSync(join(home, 'config.json'), JSON.stringify({ deviceId: 'laptop', deviceName: 'Laptop', port: RELAY, token, cwd: join(home, 'work'), terminalUrl: 'http://127.0.0.1:9', hermes: false }));
-writeFileSync(join(home, 'devices.json'), JSON.stringify([{ id: 'laptop', name: 'Laptop', url: `http://127.0.0.1:${RELAY}`, token }]));
+writeFileSync(join(home, 'devices.json'), JSON.stringify(NONE ? [] : [{ id: 'laptop', name: 'Laptop', url: `http://127.0.0.1:${RELAY}`, token }]));
 let ok = false; const W = 576, DONE = Symbol('done');
 try {
   if (ALONE) await new Promise((r) => createServer((x) => x.on('error', () => {})).listen(RELAY, '127.0.0.1', r).unref()); else start('node relay.mjs', here);
@@ -34,7 +35,7 @@ try {
     const page = (await (await fetch(`http://127.0.0.1:${CDP}/json`)).json()).find((t) => t.url.includes(`:${SCREENS}`)), ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
     const got = new Promise((r) => { ws.onmessage = (m) => r(JSON.parse(m.data)); }); ws.send(JSON.stringify({ id: 1, method: 'Emulation.setCPUThrottlingRate', params: { rate: 4 } })); if ((await got).error) throw new Error('The app could not be slowed down');
   }
-  for (let i = 0; i < 3; i++) await press('down');
+  if (NONE) await shot('maps-0-home'); else for (let i = 0; i < 3; i++) await press('down'); // Maps is the first row without a computer
   await press('click'); if (CAR) { await press('down'); await press('click'); await press('click'); await press('up'); }
   await shot('maps-1-menu'); for (let i = 0; i < (CAR ? 7 : 6); i++) await press('down'); const asked = Date.now(); await press('click');
   // The still arrow: it lights up before a turn, fills up, and stands still the rest of the time. Then the streets, and back.
