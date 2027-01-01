@@ -17,12 +17,16 @@ export const hermesProfiles = (win = process.platform === 'win32') => (win ? joi
 
 const plainKill = (p) => { if (p.exitCode === null) { if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(p.pid), '/T', '/F'], { windowsHide: true }); else p.kill(); } };
 
+// Everything that was ever asked in our own folder, also what a hard stop left behind. Never by kind: Hermes calls ours "local" or "acp", and only
+// asking for "local" left 50 empty ones lying around (2027-01-01).
+export const tidyUp = (profile, cwd) => ['-p', profile, 'sessions', 'prune', '--cwd', cwd, '--yes'];
+
 export function createHermes({
   profile, cwd, model = '', effort = '', conversations = 1, quick = 0, toldMs = 200, freshAfter = 20, hedgeMs = 0, warmUp = '', restMs = 10 * 60_000, startMs = 150_000, hungMs = 40_000, cancelMs = 5000, log = () => {}, onPermission,
   run = () => spawn(hermesCommand(), ['-p', profile, 'acp'], { cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }),
   // Our conversations are only a tool: remove exactly the ones made in our own folder.
   remove = (id) => new Promise((r) => execFile(hermesCommand(), ['-p', profile, 'sessions', 'delete', '--yes', id], { windowsHide: true, timeout: 60_000 }, () => r())),
-  tidy = () => new Promise((r) => execFile(hermesCommand(), ['-p', profile, 'sessions', 'prune', '--source', 'local', '--cwd', cwd, '--yes'], { windowsHide: true, timeout: 60_000 }, () => r())),
+  tidy = () => new Promise((r) => execFile(hermesCommand(), tidyUp(profile, cwd), { windowsHide: true, timeout: 60_000 }, () => r())),
 }) {
   // quick: how many may answer at the same time; the others are spares. One that looks something up on the web does not count, nor one whose
   // words are all here: Hermes keeps it about 2.3 s longer (measured 2026-12-30), and closes one at a time, so more at once is slower, not faster.

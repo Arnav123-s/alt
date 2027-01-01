@@ -1,10 +1,11 @@
 // The real thing, end to end: a messy recorded class (made-up voices) goes in at real speed, exactly as the
 // glasses would send it. Real listener, real Hermes agents, throwaway folders. Uses a little of your Go plan.
 // node check-class.mjs [seconds] [kroko] [folder with another room.wav and truth.json] [more settings, as JSON]
-import { fork } from 'node:child_process';
+import { fork, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { hermesCommand, tidyUp } from './hermes.mjs';
 
 const [limit = '999', listener = 'nemotron', folder = '', extra = '{}'] = process.argv.slice(2), here = import.meta.dirname, PORT = 3461, token = 'check-only-'.padEnd(64, '0');
 const from = folder || join(here, 'docs/history/tests/messy-class'), wav = readFileSync(join(from, 'room.wav')), pcm = wav.subarray(wav.indexOf('data') + 8);
@@ -60,6 +61,7 @@ try {
 } catch (e) { say(false, e.stack); } finally {
   const over = new Promise((r) => relay.on('exit', r)); relay.send('leave'); await Promise.race([over, wait(25_000)]);
   say(relay.exitCode === 0, 'everything it started was closed'); if (relay.exitCode === null) relay.kill();
+  for (const who of ['answer', 'notes', 'g2ask', 'g2strong', 'g2browse']) spawnSync(hermesCommand(), tidyUp(who, home), { windowsHide: true, timeout: 60_000 }); // this room's name never comes back, so nobody else would clear it
   await wait(300); rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
 }
 process.exit(ok ? 0 : 1);

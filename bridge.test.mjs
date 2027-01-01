@@ -68,3 +68,9 @@ test('the real program at the other end of a pipe, and none at all', async (t) =
   assert.deepEqual(await x.go(over(process.execPath, [join(import.meta.dirname, 'bridge.mjs'), 'far'])), { busy: false, home: 0, far: 1 }); assert.equal(x.read(x.server, A), 'Größe ∑ 你好');
   await assert.rejects(x.go(over(process.execPath, ['-e', 'process.exit(3)'])), /did not answer/); await assert.rejects(x.go(over('no-such-program-here', [])), /did not answer/);
 });
+test('another computer that never answers is given up on, and a missing program leaves no clock running', async () => {
+  await assert.rejects(over(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], 400)({}), /did not answer/);
+  const before = process.getActiveResourcesInfo().filter((x) => x === 'Timeout').length;
+  await assert.rejects(over('no-such-program-here', [])({}), /did not answer/); await new Promise((r) => setImmediate(r));
+  assert.equal(process.getActiveResourcesInfo().filter((x) => x === 'Timeout').length, before);
+});

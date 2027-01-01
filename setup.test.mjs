@@ -99,9 +99,9 @@ test('set-up: no Hermes, or no AI chosen in it, is said, and Maps still works', 
 test('hearing: a wrong download is thrown away; the right one lands where the listener looks', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'g2-speech-')), name = MODELS.kroko.folder.split('/')[1]; t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, 'from', name), { recursive: true }); writeFileSync(join(dir, 'from', name, 'tokens.txt'), 'a 1');
-  const tar = process.platform === 'win32' ? 'C:\\Windows\\System32\\tar.exe' : 'tar', pack = join(dir, 'x.tar.bz2'); spawnSync(tar, ['-cjf', pack, '-C', join(dir, 'from'), name]);
+  const tar = process.platform === 'win32' ? 'C:\\Windows\\System32\\tar.exe' : 'tar', pack = join(dir, 'x.tar.bz2'); if (spawnSync(tar, ['-cjf', pack, '-C', join(dir, 'from'), name]).status) spawnSync('python3', ['-c', 'import sys, tarfile; t = tarfile.open(sys.argv[1], "w:bz2"); t.add(sys.argv[2], sys.argv[3]); t.close()', pack, join(dir, 'from', name), name]);
   const body = readFileSync(pack), get = async () => new Response(body), to = join(dir, 'speech');
-  const run = (cmd, args, o) => { if (cmd === 'npm') mkdirSync(join(o.cwd, 'node_modules', 'sherpa-onnx-node'), { recursive: true }); else spawnSync(cmd, args); return { ok: true, out: '' }; };
+  const run = (cmd, args, o) => { if (cmd === 'npm') mkdirSync(join(o.cwd, 'node_modules', 'sherpa-onnx-node'), { recursive: true }); else return { ok: spawnSync(cmd, args).status === 0, out: '' }; return { ok: true, out: '' }; };
   await assert.rejects(getSpeech({ dir: to, which: 'kroko', run, get }), /thrown away/); assert.ok(!existsSync(join(to, MODELS.kroko.folder))); assert.ok(!existsSync(join(to, `${name}.tar.bz2`)));
   await assert.rejects(getSpeech({ dir: to, which: 'kroko', run, get: async () => new Response('no', { status: 404 }) }), /404/);
   await getSpeech({ dir: to, which: 'kroko', run, get, sha: createHash('sha256').update(body).digest('hex') }); assert.ok(existsSync(join(to, MODELS.kroko.folder, 'tokens.txt')));

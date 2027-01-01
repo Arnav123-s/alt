@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createHermes, hermesCommand } from './hermes.mjs';
+import { createHermes, hermesCommand, tidyUp } from './hermes.mjs';
 
 test('the command of the Hermes app wins over an older one on PATH', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'g2-cmd-')), apps = join(dir, 'Microsoft', 'WindowsApps'); t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -117,3 +117,4 @@ test('woken early and then used: the timer to rest never ends a talk that began 
   await h.warm(); h.rest(); await h.warm(); await wait(200); assert.equal(kids[0].exitCode, null, 'a quiet talk: still awake'); assert.match(await h.ask('hi'), /^from /); assert.equal(kids.length, 1);
   h.rest(); await wait(500); assert.equal(h.free(), true, 'resting counts as free'); assert.match(await h.ask('hi'), /^from /); assert.equal(kids.length, 2);
 });
+test('Hermes: the clean-up takes everything in our own folder, whatever Hermes calls it, and nothing outside', () => { const a = tidyUp('answer', 'C:/x/hermes/class'); assert.equal(a[a.indexOf('--cwd') + 1], 'C:/x/hermes/class'); assert.ok(!a.includes('--source')); });

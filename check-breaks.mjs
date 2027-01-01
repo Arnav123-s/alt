@@ -4,6 +4,7 @@ import { fork, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { hermesCommand, tidyUp } from './hermes.mjs';
 
 const here = import.meta.dirname, PORT = 3462, token = 'check-only-'.padEnd(64, '0'), wav = readFileSync(join(here, 'docs/history/tests/messy-class/room.wav')), pcm = wav.subarray(wav.indexOf('data') + 8);
 const home = mkdtempSync(join(tmpdir(), 'g2-break-')), vault = join(home, 'vault'), away = join(home, 'away'), wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -50,6 +51,7 @@ try {
   await down();
 } catch (e) { say(false, e.stack); } finally {
   if (relay?.exitCode === null) spawnSync('taskkill', ['/pid', String(relay.pid), '/T', '/F'], { windowsHide: true });
+  for (const who of ['answer', 'notes', 'g2ask', 'g2strong', 'g2browse']) spawnSync(hermesCommand(), tidyUp(who, home), { windowsHide: true, timeout: 60_000 }); // this room's name never comes back, so nobody else would clear it
   await wait(300); if (existsSync(home)) rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
 }
 console.log(ok ? 'ALL GOOD' : 'NOT GOOD'); process.exit(ok ? 0 : 1);

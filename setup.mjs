@@ -99,7 +99,9 @@ export async function getSpeech({ dir, which, run, get = (url) => fetch(url), sh
     if (!r.ok) throw new Error(`The download did not start (${r.status}).`);
     await pipeline(Readable.fromWeb(r.body), createWriteStream(file));
     if (await shaOf(file) !== sha) throw new Error('What came in is not the file it should be, so it was thrown away.');
-    run(win ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar', ['-xjf', file, '-C', to]);
+    const tar = run(win ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar', ['-xjf', file, '-C', to]);
+    // A small Linux server has no bzip2, which tar needs; Python can do it alone.
+    if (!win && !tar.ok) run('python3', ['-c', 'import sys, tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2], filter="data")', file, to]);
   } finally { rmSync(file, { force: true }); }
   if (!existsSync(join(dir, 'engine', 'node_modules', 'sherpa-onnx-node'))) { mkdirSync(join(dir, 'engine'), { recursive: true }); writeFileSync(join(dir, 'engine', 'package.json'), '{ "private": true }'); run('npm', ['install', ENGINE, '--no-audit', '--no-fund'], { cwd: join(dir, 'engine') }); }
   if (!hasModel(dir, which)) throw new Error('It was not unpacked properly.');

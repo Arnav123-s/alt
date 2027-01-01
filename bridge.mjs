@@ -82,7 +82,9 @@ export function answer(request, { vault, live }) {
 }
 const text = async (s) => { s.setEncoding('utf8'); let t = ''; for await (const d of s) t += d; return t; };
 export const over = (command, args, ms = 60_000) => async (request) => {
-  const p = spawn(command, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], timeout: ms });
+  const p = spawn(command, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+  // Our own clock: Node's keeps running for its full minute when the program does not exist (seen on Linux, 2027-01-01).
+  const clock = setTimeout(() => p.kill(), ms); for (const end of ['close', 'error']) p.once(end, () => clearTimeout(clock));
   p.stdin.on('error', () => {}); p.stdin.end(JSON.stringify(request));
   const [out, code] = await Promise.all([text(p.stdout), new Promise((r) => { p.on('error', () => r(-1)); p.on('close', (c) => r(c ?? -1)); })]);
   if (code !== 0) throw new Error('The server did not answer.');
