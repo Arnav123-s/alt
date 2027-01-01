@@ -22,6 +22,12 @@ test('a missing folder loses nothing: the next start finishes it', (t) => {
   const x = rig(t), s = createStore(x); s.keep(talk()); assert.throws(() => s.finish(talk()), /missing/); assert.ok(existsSync(join(x.local, 'one.json')));
   mkdirSync(x.vault); assert.equal(createStore(x).recover(), 1); assert.ok(existsSync(join(x.vault, 'Talks', 'Biology', '2026-12-06 09-05 Biology.md'))); assert.equal(createStore(x).recover(), 0);
 });
+test('the folder comes later (Drive after the sign-in): the kept talk goes there by itself, but not while a talk runs', async (t) => {
+  const x = rig(t), s = createStore(x), wait = (ms) => new Promise((r) => setTimeout(r, ms)), said = []; let busy = true; s.keep(talk());
+  const end = s.later({ busy: () => busy, log: (l) => said.push(l), everyMs: 20 }); t.after(end);
+  await wait(80); mkdirSync(x.vault); await wait(80); assert.ok(existsSync(join(x.local, 'one.json')), 'a talk runs: left alone'); assert.equal(said.length, 0);
+  busy = false; await wait(120); assert.ok(existsSync(join(x.vault, 'Talks', 'Biology', '2026-12-06 09-05 Biology.md'))); assert.ok(!existsSync(join(x.local, 'one.json'))); assert.equal(said.length, 1);
+});
 test("don't keep removes this talk's files and no others; a label cannot leave its folder", (t) => {
   const x = rig(t); mkdirSync(join(x.vault, 'Raw'), { recursive: true }); writeFileSync(join(x.vault, 'Raw', 'other.md'), 'mine'); const s = createStore(x); s.keep(talk()); s.publish(talk()); s.forget(talk());
   assert.deepEqual(readdirSync(join(x.vault, 'Raw')), ['other.md']); assert.deepEqual(readdirSync(join(x.vault, 'Talks', 'Biology')), []); assert.deepEqual(readdirSync(x.local), []);

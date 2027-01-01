@@ -88,6 +88,11 @@ export function createStore({ local, vault = '', copy }) {
       }
       return n;
     },
+    // The folder may come later than we do: Drive is only there once someone has signed in to Windows. Never while a talk runs.
+    later({ busy, log = () => {}, everyMs = 60_000 }) {
+      const t = setInterval(() => { if (busy()) return; const n = this.recover(); if (n) log(`${n} unfinished talk(s) from before are now in Obsidian.`); }, everyMs);
+      t.unref(); return () => clearInterval(t);
+    },
   };
 }
 

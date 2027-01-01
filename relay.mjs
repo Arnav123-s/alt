@@ -586,6 +586,7 @@ Answer in plain text under 60 words, answer first, no markdown. Just talk: do no
     log: log('listen'), strong: noHermes() ? null : thinker, plan, ...config.live, makeEar: ears.makeEar, answerer, noter, demo: makeDemo(), memory, store, ready: () => ears.ready() || noHermes(),
     fixer: config.fixWords ? { ask: (t, o) => noter.ask(FIX + t, o), warm() {} } : null,
   });
+  store.later({ busy: () => { const x = live.view().live; return !!(x?.on || x?.finishing); }, log: console.log });
   const talk = createTalk({ ready: ears.ready, makeEar: ears.makeEar, warm: ears.warm, log: log('speaking') });
   const tor = config.tor === false ? null : createTor({ exe: process.platform === 'win32' ? join(home, 'tor', 'tor.exe') : '/usr/bin/tor', dir: join(home, 'tor') });
   // Browses the web for you, on the cheapest model that did it well. It reads pages through Tor, and gets nothing of yours but the question.
