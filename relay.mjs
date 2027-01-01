@@ -4,7 +4,7 @@ import { monitorEventLoopDelay } from 'node:perf_hooks';
 import http from 'node:http';
 import { timingSafeEqual, createHash, randomBytes, randomInt } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, uptime } from 'node:os';
 import { join, dirname, extname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pickName, lensText } from './names.mjs';
@@ -597,6 +597,8 @@ Answer in plain text under 60 words, answer first, no markdown. Just talk: do no
     ...more.map((m) => ({ id: m.id, name: m.name, about: m.about, ms: 300_000, hermes: createHermes({ log: log(`hermes for ${m.id}`), profile: helper('ask'), cwd: room(`ask-${m.id}`), model: m.model, effort: m.effort ?? '' }) })),
     ...(best ? [{ id: best.id, name: best.name, about: best.about, hermes: thinker, plan, ms: 300_000 }] : [])];
   const ask = createAsk({ log: log('ask'), models, usage: plan, helper: browse, store, memory, ready: noHermes, near: () => (live.view().live?.on && !live.view().live.demo && answerer.free() ? answerer : null) });
+  // The first time Hermes wakes after the computer itself started took 104 s, later 22 (HP, 2027-01-01). So do that one before anyone asks.
+  if (uptime() < 600) Promise.resolve(ask.warm()).catch(() => {});
   // Hearing its name already wakes the helper, for an order in words our own rules do not know.
   let warmed = 0;
   const wake = createWake({ ready: ears.ready, makeEar: ears.makeEar, onName: () => { if (noHermes() || Date.now() - warmed < 60_000) return; warmed = Date.now(); ask.warm(); } });
