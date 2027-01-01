@@ -11,6 +11,7 @@ import { pickName, lensText } from './names.mjs';
 import { Refuse } from './refuse.mjs';
 import { createLive } from './live.mjs';
 import { createStore, createMemory, noteName } from './store.mjs';
+import { overSsh, round } from './bridge.mjs';
 import { createShelf } from './shelf.mjs';
 import { createEars } from './hear.mjs';
 import { createHermes, hermesProfiles } from './hermes.mjs';
@@ -610,6 +611,18 @@ Answer in plain text under 60 words, answer first, no markdown. Just talk: do no
     loadSessions: () => (existsSync(chatFile) ? JSON.parse(readFileSync(chatFile, 'utf8')) : {}),
     saveSessions: (s) => writeFileSync(chatFile, JSON.stringify(s, null, 2)),
   });
+  // Notes to and from a server of yours: { "to": "its name in ssh" } in the private settings of ONE computer at home. Off without it.
+  if (config.bridge?.to) {
+    let busy = false, last = ''; const far = overSsh(config.bridge.to, config.bridge.folder);
+    const go = async () => {
+      if (busy || live.view().live?.on || live.view().live?.finishing) return;
+      busy = true; let said;
+      try { const r = await round({ vault, far, file: join(home, 'bridge.json') }); said = r.home || r.far ? `${r.home} page(s) came home, ${r.far} went to the server` : ''; } catch (e) { said = e.message; }
+      if (said && said !== last) log('notes bridge')(said);
+      last = said; busy = false;
+    };
+    setTimeout(go, 30_000).unref(); setInterval(go, 5 * 60_000).unref();
+  }
   // Stopping it politely also closes the listener and Hermes, and removes their chats.
   let leaving = false;
   const leave = async () => { if (leaving) return; leaving = true; ears.close(); await Promise.race([relay.close(), new Promise((r) => setTimeout(r, 20_000))]); process.exit(0); };
