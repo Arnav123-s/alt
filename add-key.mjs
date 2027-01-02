@@ -16,7 +16,7 @@ export function saveKey(folder, key) {
   writeFileSync(file, `${[...rest, `${NAME}=${key}`].join('\n')}\n`, { mode: 0o600 });
   return () => writeFileSync(file, before, { mode: 0o600 });
 }
-function hidden(ask) {
+export function hidden(ask) {
   return new Promise((yes) => {
     const i = process.stdin; let text = '';
     process.stdout.write(ask); i.setRawMode?.(true); i.setEncoding('utf8'); i.resume();

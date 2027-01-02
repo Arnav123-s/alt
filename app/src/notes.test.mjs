@@ -52,7 +52,7 @@ test('with a note open, a tap asks about it; the answer lies on top, and back is
   assert.deepEqual(r.effect, { do: 'send', device: 'dell', agent: 'ask', text: 'How do they do it?', note: 'a1' }); assert.deepEqual(r.state.stack.map((x) => x.name), ['home', 'notes', 'note', 'chat']);
   // One more question and a stronger answer stay with the note.
   s = done(r.state); assert.match(view(s).body, /With light/); r = update(s, { type: 'send', agent: 'ask', device: 'dell', text: 'And at night?', now: later() }); assert.equal(r.effect.note, 'a1');
-  const more = update(s, { type: 'tap', now: later() }).state; r = tap(more, 'Stronger answer'); assert.equal(r.effect.note, 'a1'); assert.equal(r.effect.model, 'kimi'); assert.deepEqual(r.state.stack.map((x) => x.name), ['home', 'notes', 'note', 'chat']);
+  r = update(s, { type: 'tap', now: later() }); assert.equal(r.effect.what, 'start', 'a tap asks on'); const more = update(s, { type: 'swipe', by: 1, now: later() }).state; r = tap(more, 'Stronger answer'); assert.equal(r.effect.note, 'a1'); assert.equal(r.effect.model, 'kimi'); assert.deepEqual(r.state.stack.map((x) => x.name), ['home', 'notes', 'note', 'chat']);
   s = update(s, { type: 'back', now: later() }).state; assert.equal(screen(s).name, 'note'); assert.match(view(s).body, /sugar/);
 });
 test('by voice too, and a question from anywhere else has nothing to do with a note', () => {

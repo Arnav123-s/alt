@@ -3,7 +3,7 @@
 // 15 seconds: a dead spot on the way costs no words, and a phone that was held up for longer never floods the computer with old sound.
 const PER_SECOND = 32_000, PIECE = 60_000, SMALLEST = 6400;
 
-export function createSender(post, { mostS = 30, retryMs = 700, now = Date.now, wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+export function createSender(post, { mostS = 30, smallest = SMALLEST, retryMs = 700, now = Date.now, wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   let since = 0; // when the oldest sound that still waits was heard
   let voices = { self: 0, other: 0 }, parts = [], size = 0, dropped = 0, seq = 0, busy = false, stopped = false, ending = false;
   function take() {
@@ -20,7 +20,7 @@ export function createSender(post, { mostS = 30, retryMs = 700, now = Date.now, 
   async function pump() {
     if (busy) return;
     busy = true;
-    while (!stopped && size >= (ending ? 1 : SMALLEST)) {
+    while (!stopped && size >= (ending ? 1 : smallest)) {
       const missed = dropped / PER_SECOND;
       dropped = 0;
       const from = since, pcm = take(); since += pcm.length / PER_SECOND * 1000;

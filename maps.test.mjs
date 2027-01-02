@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
 import { bends, createMaps, streets, thin, unpack } from './maps.mjs';
-import { HOSTS, createMaps as onPhone } from './app/src/mapsource.mjs';
+import { HOSTS, createMaps as onPhone, signsOn } from './app/src/mapsource.mjs';
 import { stretch, cameraAhead, follow, legRoute, limitAt, lost, prepare, pointAt, distance, lasting, speed } from './app/src/nav.mjs';
 import { start, update, view } from './app/src/core.mjs';
 const json = (o, status = 200) => ({ ok: status < 400, status, json: async () => o });
@@ -52,6 +52,25 @@ test('a route that comes back past itself does not make you jump ahead', () => {
   const loop = prepare({ ...route, line: [[52.5, 13.4], [52.5045, 13.4], [52.5045, 13.4002], [52.5, 13.4002]], steps: [{ at: 0, seconds: 1 }, { at: 3, seconds: 0 }] });
   let f = follow(loop, { lat: 52.5005, lon: 13.4 }); f = follow(loop, { lat: 52.5007, lon: 13.40012 }, f); assert.ok(f.along < 200, String(f.along));
 });
+// In metres from 52.5, 13.4: north, east.
+const at = (n, e = 0) => [52.5 + n / 111_195, 13.4 + e / (111_195 * Math.cos(52.5 * Math.PI / 180))], spot = (n, e, accuracy = 8) => { const [lat, lon] = at(n, e); return { lat, lon, accuracy }; };
+const inner = prepare({ by: 'drive', metres: 313, seconds: 60, line: [at(0), at(200), at(200, 100), at(213, 100)], steps: [{ turn: 'straight', at: 0, seconds: 30 }, { turn: 'right', at: 1, seconds: 20 }, { turn: 'left', at: 2, seconds: 10 }, { turn: 'there', at: 3, seconds: 0 }] });
+test('in a car a wrong turn inside a mall is noticed within about 50 metres, a poor position is not one', () => {
+  const drive = (points) => { let f = null; for (const [i, p] of points.entries()) { f = follow(inner, p, f); if (lost(f)) return i; } return -1; };
+  const up = [...Array(20)].map((_, i) => spot(i * 10, 0)), wrong = drive([...up, ...[...Array(20)].map((_, i) => spot(200, -i * 6))]); assert.ok(wrong > 20 && (wrong - 20) * 6 <= 60, `noticed after ${(wrong - 20) * 6} m`);
+  assert.equal(drive([...up, ...[...Array(20)].map((_, i) => spot(200 + i * 6, 0))]) > 0, true, 'driving straight on past the turn');
+  assert.equal(drive([...Array(20)].map((_, i) => spot(i * 10, 20 * Math.sin(i / 3), 15))), -1, 'wandering 20 metres to both sides'); assert.equal(drive([...Array(12)].map((_, i) => spot(20, 60 - i * 5))), -1, 'coming out of a parking place, before you were on the way');
+});
+test('you are not there while the last turn is still ahead', () => {
+  let f = null; for (const n of [150, 190]) f = follow(inner, spot(n, 0), f); for (const e of [20, 50, 80]) { f = follow(inner, spot(200, e), f); assert.equal(f.there, false, `${e} m along the last street`); } assert.equal(follow(inner, spot(206, 100), f).there, true);
+});
+test('signs: only those on your own road that face you, and one light for each crossing', () => {
+  const line = [at(0), at(500)], node = (n, e, tags) => { const [lat, lon] = at(n, e); return { type: 'node', lat, lon, tags }; }, road = (...points) => ({ type: 'way', geometry: points.map(([lat, lon]) => ({ lat, lon })) });
+  const along = road(at(0), at(100), at(200), at(300), at(500)), across = road(at(300, -50), at(300, 3), at(300, 50));
+  assert.deepEqual(signsOn(line, [along, across, node(100, 0, { highway: 'stop', direction: 'forward' }), node(200, 0, { highway: 'stop', direction: 'backward' }), node(300, 3, { highway: 'stop', direction: 'forward' }), node(150, 0, { highway: 'stop' }), node(250, 0, { highway: 'stop', stop: 'all' }), node(300, 0, { highway: 'give_way', direction: 'forward' }), node(400, 0, { highway: 'traffic_signals' }), node(420, 2, { highway: 'traffic_signals' }), node(120, 8, { highway: 'traffic_signals' })]),
+    [{ m: 100, kind: 'stop' }, { m: 250, kind: 'stop' }, { m: 300, kind: 'yield' }, { m: 400, kind: 'light' }]);
+  const back = signsOn([at(500), at(0)], [along, node(200, 0, { highway: 'stop', direction: 'backward' }), node(100, 0, { highway: 'stop', direction: 'forward' })]); assert.deepEqual(back, [{ m: 300, kind: 'stop' }], 'driving the other way');
+});
 test('a place in a town you name: first the town, then inside it', async () => {
   const urls = [], town = (name, extent = [13, 53, 14, 52]) => ({ properties: { name, extent }, geometry: { coordinates: [13.5, 52.6] } }), gym = { properties: { name: 'Planet Fitness', street: 'A St', city: 'Potsdam' }, geometry: { coordinates: [13.4, 52.6] } };
   const run = async (text, first, inside = [gym]) => { urls.length = 0; const m = maps(async (u) => { const q = new URL(u).searchParams; urls.push(q); return json({ features: q.has('layer') ? (first ? [first] : []) : q.has('bbox') ? inside : [] }); }); const l = await m.find({ text, lat: 40, lon: 3 }); return [l.length, ...urls.map((q) => q.get('q'))]; };
@@ -86,7 +105,7 @@ test('driving: heading, avoiding and other ways are asked; missing limits or cam
   const asked = [], line = '_izlhA~rlgdF_{geC~ywl@', trip = { legs: [{ shape: line, summary: { length: 1, time: 60 }, maneuvers: [{ type: 1, instruction: 'Go.', begin_shape_index: 0, time: 60 }, { type: 4, instruction: 'There.', begin_shape_index: 1, time: 0 }] }] };
   const m = maps(async (u, o) => { asked.push(u); if (u.includes('/route?')) return json({ trip, alternates: [{ trip }] }); if (u.includes('trace')) return json({ edges: [{ speed_limit: 40, begin_shape_index: 0, end_shape_index: 1 }] }); throw new Error('down'); });
   const r = await m.route({ from: here, to: here, by: 'drive', heading: 91.6, avoid: 'tolls' }), q = JSON.parse(new URL(asked[0]).searchParams.get('json')); assert.equal(q.locations[0].heading, 92); assert.equal(q.costing_options.auto.use_tolls, 0); assert.equal(r.others.length, 1); assert.notEqual(r.others[0].id, r.id);
-  const x = await m.extras({ id: r.id }); assert.equal(x.limits[0].kmh, 40); assert.equal(x.cameras, null); await assert.rejects(m.extras({ id: 'no' }), /gone/);
+  const x = await m.extras({ id: r.id }); assert.equal(x.limits[0].kmh, 40); assert.equal(x.cameras, null); assert.deepEqual(x.signs, []); await assert.rejects(m.extras({ id: 'no' }), /gone/);
 });
 test('nearby sorts by distance and has a spare service', async () => {
   const m = maps(async (u) => { if (u.includes('overpass')) return json({}, 504); return json({ features: [2, 1].map((n) => ({ properties: { name: `Cafe ${n}` }, geometry: { coordinates: [13.4 + n / 1000, 52.5] } })) }); }); assert.deepEqual((await m.nearby({ kind: 'Coffee', ...here })).map((p) => p.name), ['Cafe 1', 'Cafe 2']); await assert.rejects(m.nearby({ kind: 'constructor', ...here }), /kind of place/);

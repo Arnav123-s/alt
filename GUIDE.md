@@ -19,9 +19,11 @@ Home is where you switch. Listen and a route go on while you do something else, 
 
 ![Listen](docs/pictures/listen.png)
 
-For a class, a meeting or your own talk. Short answers on the left, a word card on the right, subtitles below.
+For a class, a meeting or your own talk. Answers over the whole width, a word card in the top line for some seconds, subtitles in a frame below.
 
-- **Swipe up** to read the answers large, **swipe down** for what was said.
+- **Swipe down** to read on in a long answer, and after its end to see what was said. **Swipe up** goes back, then to older answers.
+- **▼ drawing** next to an answer: swipe down to see it. It comes some seconds after the words.
+- **On your phone** you can type a question and add photos, for example of an exercise on the board. The answer comes on the glasses.
 - **One tap:** Strong answer, Stop and save, Stop and delete, Pause, Rest the lens. Delete waits five seconds; a tap takes it back.
 - When you stop, a note is written. It goes to the folder you chose in Set up, which can be one in Obsidian (`"vault"` in `config.json`).
 - Ask people before you listen to them. Some places and schools require it.
@@ -30,7 +32,9 @@ For a class, a meeting or your own talk. Short answers on the left, a word card 
 
 ![Ask](docs/pictures/ask.png)
 
-Tap and talk. Then one tap shows **Ask more**, **Stronger answer**, **AI** (pick another one, the chat goes on), **Save** and **Delete**. Nothing is kept unless you save it. The strong AI can also draw.
+Tap and talk. It is one chat that goes on until you start a new one: one more tap asks on, **swipe up** shows what was said before. **Swipe down** past the end of an answer for **Stronger answer**, **AI** (pick another one, the chat goes on), **Save** and **New chat**. Nothing is kept unless you save it. The strong AI can also draw.
+
+On your phone you can type instead, and add up to three photos. They go to the AI you ask; this app does not keep them.
 
 ## Maps
 
@@ -43,7 +47,9 @@ The map is small and in the corner, streets are faint, and only your way is brig
 - **Words:** all, short, or none. Warnings always show.
 - **Driving:** the small moving map, or one still arrow. Try both: a moving picture bothers some people in a car.
 
-It has no live traffic. Speed limits and cameras come from volunteers and can be missing. Look at the road, not at the map.
+In a car it also shows the next stop sign, yield sign or traffic light beside your way.
+
+It has no live traffic. Speed limits, cameras and signs come from volunteers and many are missing: no sign on the map does not mean there is none. Look at the road, not at the map.
 
 ## Notes
 

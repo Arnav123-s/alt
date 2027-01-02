@@ -9,8 +9,9 @@ import { LOW } from './minimap.mjs';
 import { command, isQuestion, NAMES } from './say.mjs';
 
 // The text area inside each style's box: width in pixels, and how many lines fit.
-export const ROOM = { laptop: { width: 356, rows: 7 }, phone: { width: 568, rows: 3 }, full: { width: 568, rows: 7, spare: 0 }, approve: { width: 568, rows: 6 }, chat: { width: 556, rows: 5, spare: 0 }, said: { width: 440, rows: 5 }, now: { width: 328, rows: 5, spare: 0 }, nowTall: { width: 328, rows: 8, spare: 0 }, cue: { width: 216, rows: 5, spare: 0 }, cueTall: { width: 216, rows: 8, spare: 0 }, words: { width: 420, rows: 2 } };
-export const GRACE_MS = 700, HALT_MS = 3000, ALLOW_MS = 1500, FRESH_S = 30, LOOK_MS = 20_000, DUE_MS = 5000;
+// The lens breaks a line up to 4 points sooner than the measure says (568 lost the last word of a page, 2027-01-01), so a little less than the box.
+export const ROOM = { laptop: { width: 356, rows: 7 }, phone: { width: 568, rows: 3 }, full: { width: 560, rows: 7, spare: 0 }, approve: { width: 568, rows: 6 }, chat: { width: 556, rows: 5, spare: 0 }, said: { width: 440, rows: 5 }, answer: { width: 560, rows: 4, spare: 0 }, answerTall: { width: 560, rows: 7, spare: 0 }, cue: { width: 560, rows: 2, spare: 0 }, words: { width: 420, rows: 2 } };
+export const GRACE_MS = 700, HALT_MS = 3000, ALLOW_MS = 1500, FRESH_S = 30, CUE_S = 12, LOOK_MS = 20_000, DRAWN_MS = 90_000, DUE_MS = 5000;
 
 export const start = (settings, now = 0) => ({
   layout: settings.layout === 'phone' ? 'phone' : 'laptop',
@@ -57,6 +58,7 @@ function deviceState(s, d) {
   if (!st) return 'checking';
   return st.online ? 'on' : 'off';
 }
+const BAR = { width: 535, rows: 1 }; // the line in Ask where your words appear
 // The newest words matter most, so keep the end of the text and drop the start.
 export function tail(text, room) {
   if (lineCount(text, room) <= room.rows) return text;
@@ -90,8 +92,8 @@ export function subtitles(l) {
 // Older cards stay where you are reading, because every card has its own number that never changes.
 // The title has its own dim line. One too long for it is repeated in full.
 const whole = (c) => [getTextWidth(c.title) > ROOM.full.width && c.title, c.text, c.more, c.source && `From: ${c.source}`].filter(Boolean).join('\n');
-const entries = (l) => l.cards.flatMap((c) => pages(whole(c), ROOM.full).map((text, part, all) => ({ spot: `${c.n}.${part}`, kind: c.kind, title: c.title, text, last: part === all.length - 1 })));
-// Following the newest card means its first page, not its last.
+const entries = (l, subs) => l.cards.filter((c) => c.kind === 'answer').flatMap((c) => pages(whole(c), subs ? ROOM.answer : ROOM.answerTall).map((text, part) => ({ spot: `${c.n}.${part}`, n: c.n, title: c.title, text: text.replace(/^\n+/, ''), drawn: !!c.drawing })).concat(c.drawing ? { spot: `${c.n}.drawing`, n: c.n, title: c.title, text: '', drawing: true } : []));
+// Following the newest answer means its first page, not its last.
 const placeOf = (all, spot) => { const i = all.findIndex((e) => e.spot === spot); return i >= 0 ? i : Math.max(0, all.findLastIndex((e) => e.spot.endsWith('.0'))); };
 const lastAnswer = (l) => l.cards.findLast((c) => c.kind === 'answer');
 const minutes = (l) => `${Math.floor(l.seconds / 60)} min`;
@@ -103,43 +105,56 @@ function livePage(s, at) {
   // The dot means it hears. A problem takes the whole line, so it can be read to the end.
   const title = l.problem && !off ? l.problem : `${l.on && l.hearing && !l.paused && !off ? '\u25cf ' : ''}${mode}${l.demo ? ' DEMO' : ''}${l.strong ? '   strong is thinking' : l.thinking && at.focus ? '   thinking' : ''}`, right = l.problem && !off ? '' : minutes(l);
   const menu = l.on ? [{ label: 'Ask about this', act: post('help') }] : [];
-  if (at.focus) {
-    if (at.focus === 'words') return { title, right, about: 'What was said', body: tail([...l.lines.map((x) => x.text), l.partial].filter(Boolean).join('\n'), ROOM.full), menu, focus: true };
-    const all = entries(l), i = placeOf(all, at.spot);
-    return { title, right: `${all[i]?.kind === 'cue' ? 'Word' : 'Answer'}${all.length > 1 ? ` ${i + 1}/${all.length}` : ''}`, about: all[i]?.title, body: all[i]?.text ?? 'Nothing yet.', menu, focus: true };
-  }
-  const newest = (kind) => l.cards.findLast((x) => x.kind === kind), old = (x) => !!x && l.on && x.age >= FRESH_S;
-  // All three stay on the lens: an answer or a word card only makes room for a newer one, and is dim once it is old.
-  const a = newest('answer'), c = newest('cue');
+  if (at.focus) return { title, right, about: 'What was said', body: tail([...l.lines.map((x) => x.text), l.partial].filter(Boolean).join('\n'), ROOM.full), menu, focus: true };
   // Resting: nothing but a dot, or what is wrong. A new answer lights it for a while.
-  if (s.dark && l.on && !(a && a.n > s.dark.n && a.age * 1000 < LOOK_MS)) return { title: off || l.problem ? title : l.hearing || l.paused ? '\u25cf' : mode, menu, dark: true, now: { title: '', answer: '', word: '', cue: '', subs: s.subs ? ['', ''] : null }, body: '' };
-  return { title, right, menu, now: { title: a ? pxTruncate(a.title, ROOM.now.width) : l.cards.length ? '' : l.on ? 'Answers show up here' : 'Nothing came up.', answer: a ? fit(a.text, s.subs ? ROOM.now : ROOM.nowTall) : l.on && !l.cards.length ? 'Tap: stop, delete or pause. Double tap: Home, it keeps listening.' : '',
-    word: c ? pxTruncate(c.title, ROOM.cue.width) : !l.on ? '' : l.cues === false ? 'Word cards are off' : 'Words show up here', oldAnswer: old(a), oldCue: old(c), cue: c ? fit(c.text, s.subs ? ROOM.cue : ROOM.cueTall) : '', subs: s.subs ? subtitles(l) : null }, body: a ? `${a.title}\n${whole(a)}` : '' };
+  const a = lastAnswer(l);
+  if (s.dark && l.on && !(a && a.n > s.dark.n && a.age * 1000 < LOOK_MS)) return { title: off || l.problem ? title : l.hearing || l.paused ? '\u25cf' : mode, menu, dark: true, now: { title: '', answer: '', cue: '', subs: null }, body: '' };
+  // Answers stay and grow, and a swipe goes through all of them. One that comes while you read an older one only says so.
+  const all = entries(l, s.subs), i = placeOf(all, at.spot), e = all[i], c = l.cards.findLast((x) => x.kind === 'cue');
+  const mark = [at.spot && a && a.n > at.newest && '\u25bc new', e?.drawn && '\u25bc drawing', all.length > 1 && `${i + 1}/${all.length}`].filter(Boolean).join('  ');
+  // The drawing of an answer is its last page, as large as it can be. Only your own swipe opens it, for it needs a page of its own.
+  if (e?.drawing) return { title: e.title, right: mark, menu, drawing: { device: at.device, agent: 'live', n: e.n, talk: l.id }, body: e.title };
+  // A word card is a short message in the top line, and then gone. What is wrong comes before it.
+  const cue = c && l.on && l.cues !== false && c.age < CUE_S && !l.problem && !off ? fit(`${c.title}: ${c.text}`, ROOM.cue) : '';
+  return { title, right, menu, now: { title: e ? e.title : l.on ? 'Answers show up here' : 'Nothing came up.', mark, answer: e ? e.text : l.on ? 'Tap: stop, delete or pause. Double tap: Home, it keeps listening.' : '',
+    old: !!e && l.on && (at.spot ? !!at.read : l.cards.find((x) => x.n === e.n).age >= FRESH_S), cue, subs: s.subs ? subtitles(l) : null }, body: e ? `${e.title}\n${e.text}` : '' };
 }
 const notesPages = (l) => pages(l?.note ? plain(l.note) : l?.on ? 'The note starts after about two minutes.' : 'No note yet.', ROOM.full);
 // Marks like ** and long drawn lines only clutter a small screen.
 const plain = (text) => text.replace(/\*\*|`/g, '').replace(/^#+ /gm, '').replace(/[─━═]{4,}/g, '').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
 // A chat that has not begun yet: T3 Code may still have another session open, and none of that belongs here.
+// One chat you can scroll through: what was said before the answer on the lens, as pages.
+const threadOf = (a) => `${a.began}/${a.turns}`;
+function older(s, at, a) {
+  const t = a?.turns && s.data[`thread:${at.device}:${at.agent}`]; if (!t) return [];
+  return t.list.slice(0, t.of === threadOf(a) && a.status === 'done' && a.reply ? a.turns - 1 : undefined).filter((x) => t.of.startsWith(`${a.began}/`) && !(x.asked === a.asked && x.reply === a.reply)).flatMap((x) => pages(plain(x.reply), ROOM.chat).map((text) => ({ asked: x.asked, text })));
+}
 const seenAs = (s, at) => { const a = agentOf(s, at.device, at.agent); return a && at.draft ? { ...a, session: at.session, title: `New: ${at.draft.label}`, mode: 'auto', status: at.asked ? 'busy' : 'idle', asked: at.asked ?? '', reply: '', error: '', waiting: '', tool: '', approval: null } : a; };
 // One look for every AI: its name on top, your words in a bubble on the right,
 // the answer on the left, and a bar at the bottom that says what a tap does.
 function chatPage(s, at) {
-  const a = seenAs(s, at), where = deviceOf(s, at.device), talk = s.talk;
+  // While you speak to a question AI the chat stays as it is, and the bar below hears you (the user, 2027-01-01: "a small bar ... in chat itself").
+  // A coding agent can change files: there your words get the whole page, to read before you send them.
+  const a = seenAs(s, at), where = deviceOf(s, at.device), talk = a?.quick ? null : s.talk, mine = a?.quick ? s.talk : null;
   if (!s.status[at.device]) return { title: where.name, body: 'Connecting...', chat: { asked: '', bar: 'Double tap: Home' } }; // not looked yet
   if (!s.status[at.device].online || !a) return { title: where.name, body: `${where.name} is off. Your message was not sent.`, chat: { asked: '', bar: 'Double tap to go back' } };
   if (a.sessions && a.session !== at.session) return { title: a.name, body: 'Opening the session...', chat: { asked: '', bar: 'Double tap for sessions' } };
-  const state = a.approval ? (a.sessions ? `Wants to: ${a.approval.tool.toLowerCase()}` : `Wants to use ${a.approval.tool}.`) : a.waiting || a.error || (a.status === 'busy' ? (a.tool ? `Using ${a.tool}...` : 'Working...') : a.status === 'done' && !a.reply ? 'Finished without an answer.' : '');
+  const state = a.approval ? (a.sessions ? `Wants to: ${a.approval.tool.toLowerCase()}` : `Wants to use ${a.approval.tool}.`) : a.waiting || a.error || (a.status === 'busy' ? (a.doing ? a.doing : a.tool ? `Using ${a.tool}...` : 'Working...') : a.status === 'done' && !a.reply ? 'Finished without an answer.' : '');
   const reply = plain(a.reply);
-  const drawn = !talk && a.status === 'done' && a.drawing;
+  const drawn = !s.talk && a.status === 'done' && a.drawing;
   const answer = talk ? '' : reply + (state ? `${reply ? '\n' : ''}${state}` : '');
   // A drawing is one more page, after the words.
-  const all = [...pages(answer, ROOM.chat), ...(drawn ? [''] : [])], page = Math.min(at.page, all.length - 1), drawing = drawn && page === all.length - 1 ? { device: at.device, agent: at.agent, n: a.drawing } : undefined;
+  const before = talk ? [] : older(s, at, a), all = [...pages(answer, ROOM.chat), ...(drawn ? [''] : [])], page = Math.max(0, Math.min(at.page, all.length - 1)), drawing = drawn && page === all.length - 1 ? { device: at.device, agent: at.agent, n: a.drawing } : undefined;
   const asked = talk ? '' : a.asked;
   const voice = s.status[at.device].voice;
-  const bar = talk ? { starting: 'Starting microphone...', listening: talk.hold ? 'Listening... lift your finger when done' : a.quick ? 'Listening... tap to send' : 'Listening... tap when you are done', checking: 'One moment...', ready: 'Tap to send. Double tap to cancel' }[talk.phase]
-    : a.approval ? 'Needs your OK. Tap to look' : a.waiting ? 'Waiting for you in T3 Code' : a.status === 'busy' ? (a.quick ? `${a.name} is working. Tap: stop` : `${a.name} is working`) : voice ? `Double tap for ${a.sessions ? 'sessions' : 'messages'}` : a.quick ? (a.status === 'done' && a.reply ? `Tap: more${drawn && !drawing ? '. Swipe down: drawing' : all.length > 1 && !drawn ? '. Swipe: next page' : ''}` : a.models?.length > 1 && a.status === 'idle' ? 'Tap to talk. Swipe: other AI' : a.strong ? 'Tap to talk. It takes its time' : 'Tap to talk. Double tap: Home') : `Tap to talk to ${a.name}, or tap then hold`;
-  return { title: a.sessions ? `${pxTruncate(a.title, 210)}   ${MODES[a.mode] ?? 'mode unknown'}` : a.strong ? `${a.name}   ${usedShort(a.strong)}` : a.models ? mindTitle(s, a) : a.name, drawing, right: all.length > 1 ? `${page + 1}/${all.length}` : '', count: all.length,
-    body: all[page].replace(/^\n+/, '') || (talk || asked ? '' : voice ? `Voice is off. ${voice}` : a.models ? `${mindOf(s, a).name}. ${mindOf(s, a).about}.\n${planUsed(a.usage)}` : ''), chat: { asked: asked.replace(/\s+/g, ' ').trim(), bar: s.due ? 'Tap: cancel' : bar, said: talk && (tail(talk.text, ROOM.said) || ' ') } };
+  const words = mine && tail((mine.text ?? '').trim(), BAR);
+  const bar = mine ? { starting: 'Starting microphone...', listening: words ? `\u25cf ${words}` : `\u25cf Listening... ${mine.hold ? 'lift your finger to send' : 'tap to send'}`, checking: words || 'One moment...', ready: words }[mine.phase] : talk ? { starting: 'Starting microphone...', listening: talk.hold ? 'Listening... lift your finger when done' : 'Listening... tap when you are done', checking: 'One moment...', ready: 'Tap to send. Double tap to cancel' }[talk.phase]
+    : a.approval ? 'Needs your OK. Tap to look' : a.waiting ? 'Waiting for you in T3 Code' : a.status === 'busy' ? (a.quick ? `${a.name} is working. Tap: stop` : `${a.name} is working`) : voice ? `Double tap for ${a.sessions ? 'sessions' : 'messages'}` : a.quick ? (a.status === 'done' && a.reply ? `Tap: ask on. ${page < all.length - 1 ? `Swipe down: ${drawn && page === all.length - 2 ? 'drawing' : 'next page'}` : 'Swipe down: more'}` : others(a) ? 'Tap: ask another AI' : a.models?.length > 1 && a.status === 'idle' ? 'Tap to talk. Swipe: other AI' : a.strong ? 'Tap to talk. It takes its time' : 'Tap to talk. Double tap: Home') : `Tap to talk to ${a.name}, or tap then hold`;
+  const how = mine && { box: true, hears: true }, sends = mine?.phase === 'listening' && words ? (mine.hold ? 'Lift: send' : 'Tap: send') : '';
+  const was = at.page < 0 && before.length ? before[Math.max(0, before.length + at.page)] : null;
+  if (was) return { title: a.models ? mindTitle(s, a) : a.name, right: sends || 'earlier \u25bc', count: all.length, before: before.length, body: was.text.replace(/^\n+/, ''), chat: { asked: was.asked.replace(/\s+/g, ' ').trim(), bar: s.due ? 'Tap: cancel' : mine ? bar : a.status === 'busy' ? `${a.name} is working` : 'Tap: ask on. Swipe down: newer', box: true, ...how } };
+  return { title: a.sessions ? `${pxTruncate(a.title, 210)}   ${MODES[a.mode] ?? 'mode unknown'}` : a.strong ? `${a.name}   ${usedShort(a.strong)}` : a.models ? mindTitle(s, a) : a.name, drawing, right: sends || [before.length && '\u25b2', all.length > 1 && `${page + 1}/${all.length}`].filter(Boolean).join(' '), count: all.length, before: before.length,
+    body: all[page].replace(/^\n+/, '') || (talk || asked ? '' : voice ? `Voice is off. ${voice}` : a.models ? `${mindOf(s, a).name}. ${mindOf(s, a).about}.\n${planUsed(a.usage)}` : ''), chat: { asked: asked.replace(/\s+/g, ' ').trim(), bar: s.due ? 'Tap: cancel' : bar, ...(a.quick && { box: true }), ...how, said: talk && (tail(talk.text, ROOM.said) || ' ') } };
 }
 // What you picked last time, as far as T3 Code still offers it; otherwise its own first choice.
 function chosen(c, last) {
@@ -158,6 +173,7 @@ const usedShort = (x) => `${x.used}/${x.of} today${x.plan ? `, plan ${Math.max(.
 const usedLong = (x) => [`Strong answers today: ${x.used} of ${x.of}.`, x.plan ? `Your plan used: ${[['hours', '5 hours'], ['week', 'week'], ['month', 'month']].filter(([k]) => k in x.plan).map(([k, name]) => `${name} ${x.plan[k]}%`).join(', ')}.` : 'Plan used: not known right now.'].join('\n');
 
 // Ask is one chat with several AIs. Yours is the one you picked; the strong one answers best, but only so often a day.
+const others = (a) => !!a.down && a.status === 'done' && !a.reply && a.models?.length > 1;
 const mindOf = (s, a, which = s.model) => a?.models?.find((m) => m.id === which) ?? a?.models?.[0], strongMind = (a) => a?.models?.find((m) => m.strong), part = (x) => (x?.plan ? `plan ${Math.max(...Object.values(x.plan))}%` : '');
 const mindTitle = (s, a) => { const m = mindOf(s, a, a.status === 'busy' ? a.by : s.model); return m ? [a.name, m.name, m.strong && a.usage ? usedShort(a.usage) : part(a.usage)].filter(Boolean).join('   ') : a.name; };
 const planUsed = (x) => (x ? usedLong({ used: 0, of: 0, ...x }).split('\n')[1] : ''); // null: an AI of your own, whose use is not known here
@@ -169,7 +185,7 @@ const startsNew = (s, device, a) => a.chat && a.status !== 'busy' && !a.approval
 
 // The coding tools of a computer, for when you want one directly instead of through T3 Code.
 const TOOLS = ['t3', 'claude', 'codex', 'gemini'];
-const openChat = (s, device, a) => ({ do: 'go', to: [...(a.quick ? [] : [{ name: 'chatmenu', device, agent: a.id }]), { name: 'chat', device, agent: a.id, page: 0 }], ...(startsNew(s, device, a) && { load: { do: 'new', device, agent: a.id } }) });
+const openChat = (s, device, a) => ({ do: 'go', to: [...(a.quick ? [] : [{ name: 'chatmenu', device, agent: a.id }]), { name: 'chat', device, agent: a.id, page: 0 }], ...(startsNew(s, device, a) && { load: { do: 'new', device, agent: a.id, ...(a.id === 'ask' && { stay: true }) } }) }); // stay: one chat goes on until you start a new one; opening it only wakes its AI
 const openSessions = (device, a) => ({ ...go('sessions', { device, agent: a.id, agentName: a.name, live: true }), load: { do: 'sessions', device, agent: a.id } });
 function openListen(s, d) {
   const known = s.data[`live:${d.id}`], l = known?.live, look = { do: 'live', device: d.id };
@@ -208,7 +224,7 @@ export function view(s) {
   // A row can say more about itself on the right side.
   const tell = page.items[pick]?.tell;
   const note = spoken(s) || s.note, menu = canHold(s) ? [...page.menu, { label: 'Say a command', act: { do: 'say' } }] : page.menu;
-  return { ...page, ...(page.map && { map: { ...page.map, side: s.side } }), ...tell, menu, pick, header: page.map || (page.dark && note) ? note : page.dark ? page.title : [s.clock, note || page.title].filter(Boolean).join('   '),
+  return { ...page, ...(page.map && { map: { ...page.map, side: s.side } }), ...tell, menu, pick, ...(page.now && note && { now: { ...page.now, cue: '' } }), header: page.map || (page.dark && note) ? note : page.dark ? page.title : [s.clock, note || page.title].filter(Boolean).join('   '),
     right: [n && at.name !== 'approve' ? `${n} approval${n > 1 ? 's' : ''}` : '', behind(s), page.right, s.battery === null || ((page.map || page.dark) && s.battery > LOW) ? '' : `${s.battery}%`].filter(Boolean).join('   ') };
 }
 const keyOf = (i) => i.key ?? i.label;
@@ -229,6 +245,7 @@ function behind(s) {
 }
 // The chat you stopped on in the list, if its words still have to be fetched for the right side.
 export function peek(s) {
+  { const at = screen(s), a = at.name === 'chat' && agentOf(s, at.device, at.agent); if (a?.turns && !a.sessions && s.data[`thread:${at.device}:${at.agent}`]?.of !== threadOf(a)) return { do: 'thread', device: at.device, agent: at.agent, of: threadOf(a) }; }
   const at = screen(s), v = at.name === 'sessions' && at.live && view(s), id = v && v.items[v.pick]?.act.id;
   return id && s.data[`history:${at.device}:${at.agent}:${id}`] === undefined ? { do: 'history', device: at.device, agent: at.agent, id } : null;
 }
@@ -315,12 +332,15 @@ function pageOf(s, d) {
       ...(a.models?.length > 1 ? [{ label: `AI: ${mindOf(s, a).name}`, key: 'model', act: go('models', to), tell: { about: 'Tap to change', body: 'For the next question, in the same chat.' } }] : []),
       ...(at.agent !== 'browse' && s.browse && browser(s, best) ? [{ label: 'Browse for it', act: { do: 'send', device: browser(s, best).device, agent: 'browse', text: a.asked }, tell: { about: 'Reads pages on the web', body: `The same question again. Only the question goes along, not your notes.${s.hey ? `\nOr say "Hey ${s.name}, look it up".` : ''}` } }] : []),
       ...(a.canSave ? [a.saved ? { label: 'Saved', key: 'save', act: { do: 'return' }, tell: { about: 'It is in Obsidian', body: 'Ask can find it again.' } } : { label: 'Save', key: 'save', act: { do: 'keepchat', ...to }, tell: { about: 'Keeps it in Obsidian', body: 'In the folder Asks. Ask can find it again.' } }] : []),
-      { label: 'Delete', act: { do: 'dropchat', ...to }, tell: { about: 'Throws this chat away', body: `${a.saved ? 'What you saved in Obsidian stays.' : 'It is gone everywhere.'}\nFor 5 seconds one tap takes it back.` } },
+      { label: 'New chat', key: 'fresh', act: { do: 'dropchat', ...to }, tell: { about: 'Starts over', body: `This chat is deleted${a.saved ? '; what you saved in Obsidian stays' : ''}.\nFor 5 seconds one tap takes it back.` } },
     ] };
   }
   if (at.name === 'models') {
-    const a = agentOf(s, at.device, at.agent), now = mindOf(s, a);
-    return { ...base, title: 'Which AI', items: (a?.models ?? []).map((m) => ({ label: m.name, key: m.id, mark: m.id === now.id ? 'now' : '', act: { do: 'model', model: m.id }, tell: { about: m.about, body: `${m.strong ? usedLong(a.usage) : planUsed(a.usage)}${s.hey ? `\nOr say "Hey ${s.name}, switch to ${m.name}".` : ''}` } })), body: a?.models ? '' : 'Nothing to choose here now.' };
+    const a = agentOf(s, at.device, at.agent), all = a?.models ?? [], now = mindOf(s, a), extra = all.filter((m) => m.extra), onIt = extra.find((m) => m.id === (at.key ?? now.id));
+    const row = (m) => ({ label: m.name, key: m.id, mark: m.id === now.id ? 'now' : '', act: { do: 'model', model: m.id, ...(at.again && { text: at.again }) }, tell: { about: m.about, body: at.again ? 'Gets the same question now.' : `${m.strong ? usedLong(a.usage) : m.free ? 'Uses nothing of your plan.' : planUsed(a.usage)}${s.hey ? `\nOr say "Hey ${s.name}, switch to ${m.name}".` : ''}` } });
+    // The short list first; the other AIs are one tap further, in the same place, so the way back stays as short.
+    const more = extra.length && !at.more ? [{ label: 'More', key: onIt?.id ?? 'more', mark: now.extra ? 'now' : '', act: { do: 'moreais', key: (onIt ?? extra[0]).id }, tell: { about: 'Other AIs', body: extra.map((m) => m.name).join('\n') } }] : [];
+    return { ...base, title: 'Which AI', items: [...(at.more ? extra : all.filter((m) => !m.extra)).map(row), ...more], body: a?.models ? '' : 'Nothing to choose here now.' };
   }
   // A new T3 Code chat on one screen: your last choices are already there. Tap a line to change it.
   if (at.name === 'newchat') {
@@ -432,7 +452,8 @@ function tapChat(s, e) {
   if (a.approval) return { state: { ...next, revision: s.revision + 1, stack: [...s.stack, approveScreen(deviceOf(s, at.device), a)] }, effect: null };
   if (a.quick && a.status === 'busy' && e.now - s.since >= HALT_MS) return { state: next, effect: { do: 'chat', what: 'halt', device: at.device, agent: at.agent } };
   if (a.status === 'busy' || st.voice) return { state: s, effect: null };
-  if (a.quick && a.status === 'done' && a.reply) return { state: { ...next, revision: s.revision + 1, stack: [...s.stack, { name: 'askdo', device: at.device, agent: at.agent }] }, effect: null };
+  // This AI is not to be had now: a tap offers the others, and the one you pick gets the same question.
+  if (others(a)) return { state: { ...next, revision: s.revision + 1, stack: [...s.stack, { name: 'models', device: at.device, agent: at.agent, again: a.asked, key: a.models.find((m) => m.id !== a.by && !m.full)?.id }] }, effect: null };
   return speak(s, next, to);
 }
 
@@ -450,7 +471,8 @@ function holdChat(s, e) {
 function liftChat(s, e) {
   const at = screen(s), to = { do: 'talk', device: at.device, agent: at.agent };
   if (!s.talk?.hold || !['starting', 'listening'].includes(s.talk.phase)) return { state: s, effect: null };
-  if (s.talk.phase === 'starting') return { state: { ...s, talk: null, since: e.now }, effect: { ...to, what: 'cancel', say: 'Keep holding until it says Listening' } };
+  // Let go before the microphone was on: nothing was heard yet, so it just goes on listening, and a tap sends.
+  if (s.talk.phase === 'starting') return { state: { ...s, talk: { ...s.talk, hold: false } }, effect: null };
   return { state: { ...s, since: e.now, talk: { ...s.talk, phase: 'checking', send: !!agentOf(s, at.device, at.agent)?.chat && !at.draft } }, effect: { ...to, what: 'finish' } };
 }
 
@@ -462,7 +484,8 @@ function sayIt(s, e, hold) {
 }
 function sayingIt(s, e) {
   const to = { do: 'talk', device: s.talk.device, agent: 'hub' }, same = { state: s, effect: null };
-  if (e.type === 'back' || (e.type === 'lift' && s.talk.hold && s.talk.phase === 'starting')) return { state: { ...s, talk: null, note: '', since: e.now }, effect: { ...to, what: 'cancel', ...(e.type === 'lift' && { say: 'Keep holding until it says Say it' }) } };
+  if (e.type === 'back') return { state: { ...s, talk: null, note: '', since: e.now }, effect: { ...to, what: 'cancel' } };
+  if (e.type === 'lift' && s.talk.phase === 'starting') return { state: { ...s, talk: { ...s.talk, hold: false } }, effect: null }; // let go too early: it goes on, and a tap ends it
   if (s.talk.phase === 'starting' && e.type === 'hold') return { state: { ...s, talk: { ...s.talk, hold: true } }, effect: null };
   if (s.talk.phase !== 'listening' || !(e.type === 'tap' || (e.type === 'lift' && s.talk.hold))) return same;
   return { state: { ...s, since: e.now, talk: { ...s.talk, phase: 'checking', send: true } }, effect: { ...to, what: 'finish' } };
@@ -475,7 +498,7 @@ function order(s, e) {
   const talk = (what, more) => ({ state: now, effect: { do: 'live', device: on.id, what, ...more } });
   const due = (what, more, words) => ({ state: { ...now, due: { act: { do: 'live', device: on.id, what, ...more }, at: e.now + DUE_MS, say: words } }, effect: null });
   const stop = (keep) => due('stop', keep === undefined ? {} : { keep }, (keep ?? l.kept) && !l.demo ? 'Stopping and saving' : 'Stopping, not saved');
-  const asks = agentOf(s, best(s, 'ask').id, 'ask'), called = (who) => (who === 'strong' ? strongMind(asks) : asks?.models?.find((m) => m.id === who || (who === 'chatgpt' && /gpt/i.test(m.id + m.name)))), missing = (who) => say(`${{ chatgpt: 'ChatGPT', deepseek: 'DeepSeek', kimi: 'Kimi', muse: 'Muse' }[who] ?? 'The strong one'} is not in Ask yet`);
+  const asks = agentOf(s, best(s, 'ask').id, 'ask'), called = (who) => (who === 'strong' ? strongMind(asks) : asks?.models?.find((m) => m.id === who || (who === 'chatgpt' && /gpt/i.test(m.id + m.name)))), missing = (who) => say(`${{ chatgpt: 'ChatGPT', deepseek: 'DeepSeek', kimi: 'Kimi', muse: 'Muse', 'deepseek-paid': 'Paid DeepSeek', 'muse-paid': 'Paid Muse' }[who] ?? 'The strong one'} is not in Ask yet`);
   // "Ask Kimi ...": that one, for this question only.
   const ask = (text, who) => { if (on) return talk('help', { text, ...((who === 'strong' || (who && called(who)?.strong)) && { strong: true }) }); if (!asks?.ready) return say('Ask is not set up'); if (who && !called(who)) return missing(who); const to = { device: noteOpen(s)?.shelf ?? best(s, 'ask').id, agent: 'ask' }, r = sendWords({ ...now, stack: toChat(s, to) }, to, text, e.now); return who ? { ...r, effect: { ...r.effect, model: called(who).id } } : r; };
   const moveTo = (next) => ({ state: { ...now, ...next, revision: s.revision + 1 }, effect: null });
@@ -513,6 +536,7 @@ function order(s, e) {
   if (c.go === 'approvals' || c.go === 'settings') return act(go(c.go), home);
   if (c.go === 'web') return act(go('web', { device: maps }), [{ name: 'home', key: 'Options' }]);
   // The page of a new chat on that computer. Nothing is sent: Talk is a tap of your own.
+  if (c.fresh === '' && shown && shown.turns) return act({ do: 'dropchat', ...chatTo }); // in front of Ask it is a new chat with Ask
   if (c.fresh !== undefined) {
     const short = (t) => t.toLowerCase().replace(/[^a-z0-9]/g, ''), desks = s.devices.filter((d) => d.kind !== 'phone'), ready = (d) => s.status[d.id]?.online && agentOf(s, d.id, 't3')?.ready;
     const d = c.fresh ? desks.find((x) => short(x.name) === short(c.fresh)) : [best(s, 'talk'), ...desks].find(ready) ?? desks[0];
@@ -559,9 +583,11 @@ export function update(s, e) {
   // A fresh list of chats also means their words are fetched fresh.
   if (e.type === 'data' && e.key.startsWith('live:')) {
     // A closer look goes back to all three by itself, once you leave it alone for a while.
-    const at = screen(s), over = at.name === 'liveview' && at.focus && e.value?.live?.on && e.key === `live:${at.device}` && e.now - at.looked > LOOK_MS;
+    const at = screen(s), over = at.name === 'liveview' && (at.focus || (at.spot && !at.read)) && e.value?.live?.on && e.key === `live:${at.device}` && e.now - at.looked > (/drawing$/.test(at.spot ?? '') ? DRAWN_MS : LOOK_MS);
+    // Read long enough: a newer answer may take its place now. Without one it stays where you are, only dim.
+    const newer = over && (lastAnswer(e.value.live)?.n ?? -1) > (at.newest ?? -1);
     const idle = at.name === 'livedo' && e.now - Math.max(at.looked ?? 0, s.since) > LIST_MS;
-    return { state: { ...s, data: { ...s.data, [e.key]: e.value }, ...(idle && { stack: s.stack.slice(0, -1), revision: s.revision + 1 }), ...(over && { stack: [...s.stack.slice(0, -1), { ...at, focus: undefined, spot: undefined }] }) }, effect: null };
+    return { state: { ...s, data: { ...s.data, [e.key]: e.value }, ...(idle && { stack: s.stack.slice(0, -1), revision: s.revision + 1 }), ...(over && { stack: [...s.stack.slice(0, -1), { ...at, focus: undefined, ...(at.spot && (newer || /drawing$/.test(at.spot)) ? { spot: undefined } : { read: true }) }] }) }, effect: null };
   }
   if (e.type === 'data') { const old = e.key.startsWith('sessions:') && e.key.replace('sessions:', 'history:'); return { state: { ...s, data: { ...(old ? Object.fromEntries(Object.entries(s.data).filter(([k]) => !k.startsWith(`${old}:`))) : s.data), [e.key]: e.value } }, effect: null }; }
   if (e.type === 'note') return { state: { ...s, note: e.text }, effect: null };
@@ -573,7 +599,7 @@ export function update(s, e) {
   if (e.type === 'due') {
     if (!s.due || e.now < s.due.at) return same;
     const { act } = s.due;
-    if (act.do === 'chat') { const here = screen(s), gone = (x) => ({ ...x, status: 'idle', asked: '', reply: '', error: '', tool: '', drawing: 0, saved: false }), st = s.status[act.device];
+    if (act.do === 'chat') { const here = screen(s), gone = (x) => ({ ...x, status: 'idle', asked: '', reply: '', error: '', tool: '', drawing: 0, saved: false, turns: 0 }), st = s.status[act.device];
       return { state: { ...s, due: null, note: '', since: e.now, revision: s.revision + 1, ...(st?.agents && { status: { ...s.status, [act.device]: { ...st, agents: st.agents.map((x) => (x.id === act.agent ? gone(x) : x)) } } }), ...(['chat', 'askdo'].includes(here.name) && here.agent === act.agent && { stack: [{ name: 'home', key: 'Ask' }] }) }, effect: act }; }
     return { state: { ...s, due: null, note: '', since: e.now, ...(act.what === 'stop' && /^(live|home)/.test(screen(s).name) && { stack: [{ name: 'home', key: 'Listen' }], revision: s.revision + 1 }) }, effect: act };
   }
@@ -599,21 +625,20 @@ export function update(s, e) {
   if (e.type === 'resume') return moved({ stack: [{ name: 'home' }, { name: 'live', device: e.device }, { name: 'liveview', device: e.device }] });
   if (e.type === 'swipe' && screen(s).name === 'liveview') {
     const at = screen(s), l = s.data[`live:${at.device}`]?.live;
-    // Up looks closer at what is at the top, the cards; down at what is at the bottom, the words.
-    const focus = e.by < 0 ? l?.cards.length && 'cards' : l?.lines.length && 'words';
-    if (!at.focus) return focus ? moved({ stack: [...s.stack.slice(0, -1), { ...at, focus, looked: e.now, spot: undefined }] }) : same;
-    if (at.focus === 'words') return e.by < 0 ? moved({ stack: [...s.stack.slice(0, -1), { ...at, focus: undefined }] }) : same;
-    const all = l ? entries(l) : [];
-    if (all.length < 2) return same;
-    // First the rest of this card, then older ones.
-    const i = placeOf(all, at.spot), part = Number(all[i].spot.split('.')[1]), first = (j) => { while (j > 0 && !all[j].spot.endsWith('.0')) j--; return j; };
-    const to = e.by > 0 ? (!all[i].last ? i + 1 : first(i) > 0 ? first(first(i) - 1) : i) : part > 0 ? i - 1 : Math.min(all.length - 1, all.findIndex((x, j) => j >= i && x.last) + 1);
-    return { state: { ...s, note: '', stack: [...s.stack.slice(0, -1), { ...at, looked: e.now, spot: to === placeOf(all) ? undefined : all[to].spot }] }, effect: null };
+    const put = (more) => ({ state: { ...s, note: '', stack: [...s.stack.slice(0, -1), { ...at, looked: e.now, read: false, ...more }] }, effect: null });
+    if (at.focus) return e.by < 0 ? put({ focus: undefined }) : same;
+    // Down reads on, to the newest answer and at the very end to the words; up goes back to the start of this answer, then to older ones.
+    const all = l ? entries(l, s.subs) : [], i = placeOf(all, at.spot);
+    if (e.by > 0 && i >= all.length - 1) return l?.lines.length ? put({ focus: 'words' }) : same;
+    let to = i + e.by; if (e.by < 0 && all[i]?.spot.endsWith('.0')) while (to > 0 && !all[to].spot.endsWith('.0')) to--;
+    return to < 0 || !all.length ? same : put({ spot: to === placeOf(all) ? undefined : all[to].spot, newest: lastAnswer(l).n });
   }
   // An empty Ask: a swipe opens the list of AIs.
   if (e.type === 'swipe' && screen(s).name === 'chat' && !s.talk) { const at = screen(s), a = agentOf(s, at.device, at.agent); if (a?.models?.length > 1 && a.status === 'idle') return moved({ stack: [...s.stack, { name: 'models', device: at.device, agent: at.agent, key: mindOf(s, a).id }] }); }
   if (e.type === 'swipe' && ['chat', 'livenotes', 'note', 'webpage'].includes(screen(s).name)) {
-    const page = Math.max(0, Math.min(Math.min(screen(s).page, view(s).count - 1) + e.by, view(s).count - 1));
+    const at = screen(s), v = view(s), low = at.name === 'chat' ? -(v.before ?? 0) : 0, here = Math.max(low, Math.min(at.page, v.count - 1)), page = Math.max(low, Math.min(here + e.by, v.count - 1));
+    // Past the end of an answer: what you can do with it.
+    if (at.name === 'chat' && e.by > 0 && here === v.count - 1 && !s.talk) { const a = agentOf(s, at.device, at.agent); if (a?.quick && a.status === 'done' && a.reply) return moved({ stack: [...s.stack, { name: 'askdo', device: at.device, agent: at.agent }] }); }
     return { state: { ...s, note: '', stack: [...s.stack.slice(0, -1), { ...screen(s), page }] }, effect: null };
   }
   // In a list a swipe moves your place, and stops at the ends: past Deny there is nothing.
@@ -624,7 +649,7 @@ export function update(s, e) {
   if (e.type === 'talk') return { state: { ...s, talk: e.value, since: e.settle ? e.now : s.since }, effect: null };
   // Leaving in the middle of speaking only throws the words away; you stay in the chat.
   if (e.type === 'back' && s.talk) return { state: { ...s, talk: null, note: '', since: e.now }, effect: { do: 'talk', what: 'cancel', device: screen(s).device } };
-  if (e.type === 'back' && screen(s).focus) return moved({ stack: [...s.stack.slice(0, -1), { ...screen(s), focus: undefined, spot: undefined }] });
+  if (e.type === 'back' && screen(s).focus) return moved({ stack: [...s.stack.slice(0, -1), { ...screen(s), focus: undefined }] });
   // The talk and the map go straight to Home, with your place on them: one tap and you are back. Both go on.
   const home = (key, next) => moved({ stack: [{ name: 'home', key }], ...next });
   if (e.type === 'back' && screen(s).name === 'liveview') return home('Listen');
@@ -639,6 +664,8 @@ export function update(s, e) {
     return moved({ stack: s.stack.slice(0, -1), ...(a?.status === 'done' && { seen: { ...s.seen, [`${at.device}:${at.agent}`]: lastSaid(a) } }) });
   }
   if (e.type === 'back') return s.stack.length > 1 ? moved({ stack: s.stack.slice(0, -1) }) : { state: s, effect: { do: 'exit' } };
+  // Typed on the phone during a talk: a question for its AI, and the answer comes like any other.
+  if (e.type === 'send' && e.agent === 'live') { const at = screen(s); return s.data[`live:${e.device}`]?.live?.on ? { state: { ...s, note: '', since: e.now ?? s.since, ...(at.name === 'liveview' && { stack: [...s.stack.slice(0, -1), { ...at, spot: undefined, focus: undefined }] }) }, effect: { do: 'live', device: e.device, what: 'help', text: e.text } } : same; }
   if (e.type === 'send') return sendWords(s, { device: e.device, agent: e.agent }, e.text, e.now ?? s.since);
   // A new chat began, or could not: then your words are still there to send again.
   if (e.type === 'started' || e.type === 'notstarted') {
@@ -652,10 +679,10 @@ export function update(s, e) {
   if (e.type === 'lift') return liftChat(s, e);
   if (e.type !== 'tap' && e.type !== 'act') return same;
   if (e.type === 'tap' && e.now - s.since < GRACE_MS) return same;
-  // A tap in a talk opens its short list. From a closer look it goes back to everything.
+  // A tap in a talk opens its short list. From the words it goes back to everything.
   if (e.type === 'tap' && screen(s).name === 'liveview') {
     const at = screen(s);
-    if (at.focus) return moved({ stack: [...s.stack.slice(0, -1), { ...at, focus: undefined, spot: undefined }] });
+    if (at.focus) return moved({ stack: [...s.stack.slice(0, -1), { ...at, focus: undefined }] });
     return s.data[`live:${at.device}`]?.live?.on ? moved({ stack: [...s.stack, { name: 'livedo', device: at.device }] }) : same;
   }
   if (e.type === 'tap' && screen(s).name === 'chat') return tapChat(s, e);
@@ -669,7 +696,9 @@ export function update(s, e) {
   const emptied = (to) => ({ status: { ...s.status, [to.device]: { ...s.status[to.device], agents: s.status[to.device].agents.map((x) => (x.id === to.agent ? { ...x, status: 'idle', asked: '', reply: '', error: '', tool: '' } : x)) } } });
   // "Talk" opens the empty chat and listens at once.
   if (a.do === 'go' && a.talk && !s.status[at.device]?.voice) return { ...moved({ stack: s.stack.concat(a.to), talk: { phase: 'starting', text: '' } }), effect: { do: 'talk', what: 'start', device: at.device, agent: at.agent } };
-  if (a.do === 'go') return { ...moved({ stack: s.stack.concat(a.to), ...(a.load?.do === 'new' && emptied(a.load)), ...(a.load?.what === 'start' && { subs: true, dark: null }) }), effect: a.load ?? null };
+  if (a.do === 'go') return { ...moved({ stack: s.stack.concat(a.to), ...(a.load?.do === 'new' && !a.load.stay && emptied(a.load)), ...(a.load?.what === 'start' && { subs: true, dark: null }) }), effect: a.load ?? null };
+  if (a.do === 'moreais') return moved({ stack: top({ more: true, pick: undefined, key: a.key }) });
+  if (a.do === 'model' && a.text) { const chat = { device: at.device, agent: at.agent }, r = sendWords({ ...s, model: a.model, stack: toChat(s, chat), revision: s.revision + 1 }, chat, a.text, e.now); return { ...r, effect: { ...r.effect, model: a.model } }; }
   if (a.do === 'model') return { ...moved({ model: a.model, stack: s.stack.slice(0, s.stack.findLastIndex((x) => x.name === 'chat') + 1 || -1) }), effect: { do: 'save', model: a.model } };
   if (a.do === 'all') return moved({ stack: top({ all: true, pick: undefined, key: chosen(s.data[`choices:${at.device}`], s.choice).model?.id }) });
   // Another computer: the same page, with what that one has.

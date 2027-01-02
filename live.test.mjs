@@ -10,6 +10,7 @@ const card = (kind, title, text = 'Because.') => `KIND: ${kind}\nTITLE: ${title}
 function rig(t, more = {}) {
   const x = { ears: [], asked: [], noted: [], log: [], busy: 0, room: more.room ?? 2, answer: more.answer ?? (() => 'none'), note: more.note ?? (() => NOTE) };
   const answerer = { warm: async () => {}, free: () => x.busy < x.room, rest() { x.rested = true; }, forget: async () => { x.forgot = [...(x.forgot ?? []), `answers, finishing: ${x.live.view().live.finishing}`]; }, close: async () => {}, async ask(text, o) { if (x.busy >= x.room) return null; x.busy++; x.asked.push(text); try { const said = await x.answer(text, o); o.onText?.(said); return said; } finally { x.busy--; } } };
+  x.answerer = answerer;
   const noter = { warm() {}, rest() {}, forget: async () => { x.forgot = [...(x.forgot ?? []), `notes after ${x.noted.length}`]; }, close: async () => {}, async ask(text) { x.noted.push(text); return x.note(text); } };
   const store = Object.fromEntries(['keep', 'publish', 'finish', 'forget'].map((how) => [how, (s) => { if (x.broken) throw new Error('no folder'); x.log.push([how, s.note, s.lines.map((l) => l.text)]); }]));
   x.live = createLive({ makeEar: (on) => { const e = { on, got: [], send: (b) => e.got.push(b), finish: async () => { e.ended = true; e.last?.(); } }; x.ears.push(e); return e; }, answerer, noter, demo: makeDemo({ stepMs: 10 }), store: { ...store, labels: () => ['Maths'] }, tickMs: 5, keepMs: 5, noteMs: 1e6, retryMs: 5, ...more.live });
@@ -22,6 +23,7 @@ function rig(t, more = {}) {
 test('a card is read while it is still being written, and never before its form begins', () => {
   assert.equal(readCard('Let me search for that.'), null);
   assert.equal(readCard('none'), null);
+  for (const k of ['KIND:', '**KIND:**', ' **KIND**:']) { const c = readCard(`Checking for the newest one.${k} answer\nTITLE: Newest\nTEXT: Node 26.`); assert.deepEqual([c?.kind, c?.title, c?.text], ['answer', 'Newest', 'Node 26.'], k); }
   const half = readCard('I will look.\nKIND: answer\nTITLE: Why green?\nTEXT: Chloro');
   assert.deepEqual([half.kind, half.title, half.text], ['answer', 'Why green?', 'Chloro']);
   assert.equal(readCard('KIND: answer\nTITLE: Why gre').titled, false);
@@ -158,10 +160,10 @@ test('a strong answer in a talk: only when you ask, beside the quick ones, check
   await x.live.help({ strong: true }); open('fail'); await until(() => back === 1); assert.match(x.now().problem, /No strong answer/); full = true; await assert.rejects(x.live.help({ strong: true }), /All 30/); assert.equal(got.length, 2);
   const y = rig(t); await y.begin(); y.say('Hello there everyone today'); await assert.rejects(y.live.help({ strong: true }), /not set up/);
 });
-test('an answer that looks something up may take longer than one that does not', async (t) => {
-  for (const [web, shown] of [[true, 1], [false, 0]]) {
+test('what nobody asked comes in time or not at all, and may take longer when it looks something up; an answer to a question is kept', async (t) => {
+  for (const [web, shown, said] of [[true, 1, 'The election last week was won by someone new.'], [false, 0, 'The election last week was won by someone new.'], [false, 1, 'So who won the election last week then?']]) {
     let clock = 1e6; const x = rig(t, { live: { now: () => clock }, answer: async (q, o) => { if (web) o.onTool(); clock += 35_000; return card('answer', 'Who won?'); } });
-    await x.begin(); x.say('So who won the election last week then?'); await settle(60); assert.equal(x.now().cards.length, shown);
+    await x.begin(); x.say(said); await settle(60); assert.equal(x.now().cards.length, shown, said);
   }
 });
 
@@ -214,4 +216,53 @@ test('the program of the answers ends in the middle of a talk: it is woken again
   let up = true, woken = 0, asked = 0, let_ = () => {}; const answerer = { awake: () => up, warm: async () => { woken++; if (woken > 1) { await new Promise((r) => { let_ = r; }); up = true; } }, free: () => true, rest() {}, forget: async () => {}, close: async () => {}, ask: async () => { asked++; return 'none'; } };
   const x = rig(t, { live: { answerer } }); await x.begin(); x.say('What is the energy money of the cell?'); await until(() => asked === 1);
   up = false; await until(() => woken === 2); x.say('And why is a plant leaf green?'); await settle(); assert.equal(asked, 1, 'not into a start that takes too long'); let_(); await until(() => asked === 2); assert.equal(woken, 2);
+});
+test('Listen: every kind of question is known as one, also without a question mark', () => {
+  for (const q of ['Explain how a transistor works.', 'Give me an example of a prime.', 'I wonder how many moons Mars has.', 'Compare TCP and UDP.', 'Please draw the graph of x squared.', 'So, solve two x equals four.', 'Tell me who wrote it.', "Let's find the area.", 'Is a tomato a fruit', 'Should the state pay for it', 'Why?', 'And the capital?']) assert.ok(asks(q), q);
+  for (const no of ['We drew it last week.', 'The solution is simple.', 'I told you about it.', 'Everybody has to hand it in.', 'Is, that is how it works.', 'Good, that helps.']) assert.ok(!asks(no), no);
+});
+test('Listen: a short question does not wait for the next sentence', async (t) => {
+  const x = rig(t, { answer: () => card('answer', 'Entropy') }); await x.begin(); x.say('What is entropy?'); await settle(20); assert.equal(x.now().cards.length, 1); x.say('Oh, okay.'); await settle(20); assert.equal(x.asked.length, 1);
+});
+test('Listen: questions that waited while all were busy are asked one by one, each with what came right before it', async (t) => {
+  const open = [], x = rig(t, { room: 1, answer: (q) => new Promise((r) => open.push(() => r(card('answer', /Latest words: (.*)/.exec(q)[1].slice(-30))))) }); await x.begin();
+  for (const q of ['Who painted the Mona Lisa?', 'Ice floats on water in a glass.', 'And why is that?', 'How tall is the Eiffel Tower?']) x.say(q);
+  for (let i = 0; i < 3; i++) { await settle(20); open[i](); } await settle(20);
+  const latest = x.asked.map((q) => /Latest words: (.*)/.exec(q)[1]); assert.deepEqual(latest, ['Who painted the Mona Lisa?', 'Ice floats on water in a glass. And why is that?', 'How tall is the Eiffel Tower?']); assert.doesNotMatch(/Said before: (.*)/.exec(x.asked[1])[1], /Eiffel/); assert.equal(x.now().cards.length, 3);
+});
+test('Listen: a question broken in two by a pause is asked as one', async (t) => {
+  const x = rig(t, { answer: () => card('answer', 'Derivative'), live: { holdMs: 60 } }); await x.begin(); x.say('Now what is the derivative'); await settle(20); assert.equal(x.asked.length, 0); x.say('of sine x?'); await settle(20); assert.match(x.asked[0], /Latest words: Now what is the derivative of sine x\?/); assert.equal(x.asked.length, 1);
+  x.say('So how does that work'); await settle(120); assert.equal(x.asked.length, 2, 'without the rest it goes by itself after a moment');
+});
+test('Listen: two questions in one breath get two answers, and a question close to an earlier one is no repeat', async (t) => {
+  const replies = [`${card('answer', 'Year the wall fell')}\n\n${card('answer', 'President in that year')}`, card('answer', 'How many ATP does glycolysis make?'), card('answer', 'How many ATP does the Krebs cycle make?')], x = rig(t, { answer: () => replies.shift() }); await x.begin();
+  for (const q of ['When did the wall fall? And who was president?', 'How many ATP does glycolysis make?', 'How many ATP does the Krebs cycle make?']) { x.say(q); await settle(20); } assert.equal(x.now().cards.length, 4);
+});
+test('Listen: a question that failed is asked once more, and one that hangs is not waited for', async (t) => {
+  let n = 0; const quiet = console.error; console.error = () => {}; t.after(() => { console.error = quiet; });
+  const x = rig(t, { answer: async () => { if (!n++) throw new Error('broke'); return card('answer', 'Second try'); } }); await x.begin(); x.say('Who wrote Hamlet?'); await settle(40); assert.equal(x.now().cards[0]?.title, 'Second try'); assert.equal(x.now().problem, ''); assert.equal(n, 2);
+  let m = 0; const y = rig(t, { live: { stuckMs: 40, quietMs: 20 }, answer: (q, o) => (m++ ? card('answer', 'Here') : new Promise((_, no) => o.signal.addEventListener('abort', () => no(new Error('ended'))))) }); await y.begin(); y.say('Who wrote Faust?'); await settle(200); assert.equal(y.now().cards[0]?.title, 'Here');
+  const z = rig(t, { answer: async () => { throw new Error('broke'); } }); await z.begin(); z.say('Who wrote it?'); await settle(60); assert.equal(z.asked.length, 2, 'never again and again'); assert.match(z.now().problem, /No answers/);
+});
+test('Listen: while the first AI is full its spare answers, and goes back when it can', async (t) => {
+  let full = 0; const by = [], spare = { free: () => true, full: () => 0, ask: async () => { by.push('spare'); return card('answer', `Spare ${by.length}`); } }, quiet = console.error; console.error = () => {}; t.after(() => { console.error = quiet; });
+  const x = rig(t, { live: { spare }, answer: async () => { by.push('first'); if (by.length === 1) { full = 1000; throw Object.assign(new Error('full'), { status: 429, retryMs: 1000 }); } return card('answer', 'First again'); } }); x.full = () => full; x.answerer.full = () => full; await x.begin();
+  x.say('Who wrote Hamlet?'); await settle(40); x.say('Who wrote Faust?'); await settle(30); assert.deepEqual(by, ['first', 'spare', 'spare']); assert.equal(x.now().problem, ''); full = 0; x.say('Who wrote Emma?'); await settle(30); assert.equal(by.at(-1), 'first');
+});
+test('Listen: while the AI of the note is full its spare goes on with the note, and another mistake never reaches the plan', async (t) => {
+  const by = [], quiet = console.error; console.error = () => {}; t.after(() => { console.error = quiet; });
+  const noteSpare = { warm() {}, rest() {}, forget: async () => { by.push('spare cleared'); }, close: async () => {}, ask: async () => { by.push('spare'); return NOTE; } };
+  const x = rig(t, { live: { noteSpare }, note: () => { by.push('first'); throw Object.assign(new Error('full'), { status: 429 }); } }); await x.begin();
+  x.say('The end of the class.'); await settle(20); await x.live.stop(); await settle(40); assert.deepEqual(by, ['first', 'spare', 'spare cleared']); assert.equal(x.log.at(-1)[1].length > 0, true, 'the note is there');
+  by.length = 0; const y = rig(t, { live: { noteSpare }, note: () => { by.push('first'); throw new Error('broke'); } }); await y.begin(); y.say('Words.'); await settle(20); await y.live.stop(); await settle(40); assert.equal(by.includes('spare'), false);
+});
+test('Listen: a drawing comes after its answer, never before a question that waits, and is not part of every look', async (t) => {
+  const SVG = '<svg viewBox="0 0 560 280"><path d="M10 20L30 40" stroke="white"/></svg>', x = rig(t, { answer: (q) => (/drawing job/.test(q) ? `DRAWING: ${SVG}` : card('answer', 'Graph of x squared').replace('PICTURE: none', 'PICTURE: a U shape through 0,0')) }); await x.begin();
+  x.say('Draw the graph of x squared.'); await settle(40); const c = x.now().cards[0]; assert.equal(c.drawing, true); assert.equal(JSON.stringify(x.live.view()).includes('<svg'), false); assert.match(x.live.drawing(c.n), /^<svg/); assert.equal(x.live.drawing(99), ''); assert.match(x.asked[1], /a U shape through 0,0/);
+  const y = rig(t, { answer: (q) => { if (/drawing job/.test(q)) throw new Error('no'); return card('answer', 'Graph').replace('PICTURE: none', 'PICTURE: a U'); } }), quiet = console.error; console.error = () => {}; await y.begin(); y.say('Draw it for me?'); await settle(40); console.error = quiet; assert.equal(y.now().problem, '', 'a drawing that fails is no problem of the talk'); assert.equal(y.now().cards[0].drawing, undefined);
+});
+test('Listen: what you type is answered by itself, with its picture, and is not mixed with what was said', async (t) => {
+  const got = [], x = rig(t, { answer: (q, o) => { got.push(o.pictures); return card('answer', 'x is 13 cm'); } }); await x.begin(); x.say('We go on with geometry'); const pictures = [{ type: 'image/jpeg', data: 'AAAA' }];
+  await x.live.help({ text: 'How long is x?', pictures }); await settle(30); const q = x.asked.find((a) => /How long is x/.test(a)); assert.match(q, /picture along/); assert.match(q, /Latest words: \[me\] How long is x\?\n/); assert.deepEqual(got[x.asked.indexOf(q)], pictures);
+  await x.live.help({ pictures }); await settle(30); assert.match(x.asked.at(-1), /What is on this picture/);
 });

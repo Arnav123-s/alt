@@ -317,3 +317,12 @@ test('a question about a note: this computer looks the note up itself; one that 
   const send = (more) => fetch(`http://127.0.0.1:${relay.server.address().port}/api/send`, { method: 'POST', headers: { Authorization: 'Bearer secret', 'Content-Type': 'application/json' }, body: JSON.stringify({ deviceId: 'laptop', agent: 'ask', text: 'why?', ...more }) });
   await send({ note: 'a' }); await send({}); assert.deepEqual(sent, [['why?', { id: 'a', text: 'x' }], ['why?', undefined]]); assert.ok((await send({ note: '../x' })).status >= 400); assert.equal(sent.length, 2);
 });
+test('pictures from the phone: only real ones, at most three, and only where a question takes them', async (t) => {
+  const jpg = `/9j/${'A'.repeat(200_000)}`, got = [], live = { view: () => ({ live: null }), help: async (b) => { got.push(b); return {}; }, drawing: (n) => (n === 2 ? '<svg/>' : ''), close: async () => {} };
+  const { call } = await setup(t, { live }), help = (pictures) => call('/api/live/help', { deviceId: 'laptop', text: 'x?', pictures });
+  assert.equal((await help([jpg])).status, 200, 'larger than any message may be'); assert.deepEqual(got[0].pictures, [{ type: 'image/jpeg', data: jpg }]);
+  for (const bad of [['hello'], [`PHN2Zz${'A'.repeat(20)}`], 'x', [jpg, jpg, jpg, jpg], [{}], [`${jpg}<script>`]]) assert.equal((await help(bad)).status, 400, JSON.stringify(bad).slice(0, 40));
+  assert.equal(got.length, 1); assert.equal((await call('/api/send', { deviceId: 'laptop', agent: 'codex', text: 'x', pictures: [jpg] })).status, 409, 'never to a coding session');
+  assert.equal((await call('/api/open', { deviceId: 'laptop', agent: 'codex', sessionId: 'x'.repeat(65_536) })).status, 413, 'everything else stays small');
+  assert.equal((await call('/api/live/drawing?deviceId=laptop&n=2')).json.svg, '<svg/>'); assert.equal((await call('/api/live/drawing?deviceId=laptop&n=3')).json.svg, '');
+});

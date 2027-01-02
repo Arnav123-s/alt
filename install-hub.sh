@@ -24,5 +24,7 @@ TimeoutStopSec=40
 [Install]
 WantedBy=multi-user.target
 EOF
+# A server is often on world time; then a talk in the evening gets the date of tomorrow.
+[ "$(date +%Z)" != UTC ] || echo "This computer is on world time (UTC). Set yours: sudo timedatectl set-timezone Europe/Berlin (timedatectl list-timezones shows them)."
 rm -f "$HOME/.g2-hub/off"
 sudo systemctl daemon-reload; sudo systemctl enable --now g2-hub; sleep 5; echo "G2 Hub: $(systemctl is-active g2-hub)"

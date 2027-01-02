@@ -63,9 +63,8 @@ async function walk() {
   await until('The demo starting from the glasses', async () => (await live())?.on);
   const answered = await until('An answer', async () => { const l = await live(); return l?.cards.some((c) => c.kind === 'answer') && l; }, 30000);
   await wait(1500); await shot('verify-2-answer');
-  await press('up'); await shot('verify-6-focus'); await press('double_click');
-  await press('down'); await shot('verify-7-words'); await press('up');
-  await press('click'); await shot('verify-9-list'); await press('down'); await press('click'); const strong = await until('A strong answer', async () => { const l = await live(); return l?.cards.find((c) => c.strong && c.done); }); await wait(1500); await shot('verify-11-strong'); report('Strong answer', true, `"${strong.title}"`); await press('click'); for (let i = 0; i < 4; i++) await press('down'); await press('click'); await shot('verify-10-resting'); await press('click');
+  await press('down'); await shot('verify-7-words'); await press('up'); // the rest of the answer, or the words
+  await press('click'); await shot('verify-9-list'); await press('down'); await press('click'); const strong = await until('A strong answer', async () => { const l = await live(); return l?.cards.find((c) => c.strong && c.done); }); await wait(1500); await shot('verify-11-strong'); await press('up'); await shot('verify-6-older'); await press('down'); report('Strong answer', true, `"${strong.title}"`); await press('click'); for (let i = 0; i < 4; i++) await press('down'); await press('click'); await shot('verify-10-resting'); await press('click');
   report('Glasses walk', true, `Home, Live, demo; the answer was "${answered.cards.at(-1).title}"`);
   // Now try to break it.
   const first = (await live()).id;

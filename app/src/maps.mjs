@@ -145,14 +145,14 @@ export function mapsUpdate(s, e, { at, moved }) {
   // The corner that stands in for Home or Work, chosen once and kept.
   if (e.type === 'corner') { const places = s.places.map((p) => (p.tag === e.place.tag && p.lat === e.place.lat && p.lon === e.place.lon ? { ...p, ...e.more } : p)); return { state: { ...s, places }, effect: { do: 'save', places } }; }
   const kept = savedDo(s, e, { at, moved }); if (kept) return kept;
-  if (e.type === 'extras') return s.nav?.route?.id === e.id ? { state: { ...s, nav: { ...s.nav, route: { ...s.nav.route, limits: e.limits, cameras: e.cameras } } }, effect: null } : same;
+  if (e.type === 'extras') return s.nav?.route?.id === e.id ? { state: { ...s, nav: { ...s.nav, route: { ...s.nav.route, limits: e.limits, cameras: e.cameras, signs: e.signs } } }, effect: null } : same;
   if (e.type === 'send' && e.agent === 'maps') return { ...moved({ talk: null, data: { ...s.data, [`places:${e.device}`]: undefined }, stack: [...(s.stack.some((x) => x.name === 'maps') ? s.stack.slice(0, s.stack.findIndex((x) => x.name === 'maps') + 1) : s.stack), { name: 'places', device: e.device, text: placeWords(e.text) || e.text }] }), effect: { do: 'places', device: e.device, text: e.text } };
   if (SAYS.includes(at.name) && ['hold', 'lift'].includes(e.type)) {
     const device = ears(s, at); if (e.type === 'hold' && !s.talk && !device) return { state: { ...s, note: TYPE, since: e.now }, effect: null };
     const to = { do: 'talk', device: s.talk ? at.device : device, agent: at.name };
     if (e.type === 'hold') return s.talk ? { state: { ...s, talk: { ...s.talk, hold: true } }, effect: null } : { state: { ...s, note: '', since: e.now, stack: top({ device }), talk: { phase: 'starting', text: '', hold: true } }, effect: { ...to, what: 'start' } };
     if (!s.talk?.hold) return same;
-    if (s.talk.phase === 'starting') return { state: { ...s, talk: null, since: e.now }, effect: { ...to, what: 'cancel', say: `Keep holding until it says Say ${{ maps: 'a place', label: 'a name' }[at.name] ?? 'it'}` } };
+    if (s.talk.phase === 'starting') return { state: { ...s, talk: { ...s.talk, hold: false } }, effect: null }; // let go too early: it goes on, and a tap ends it
     return s.talk.phase === 'listening' ? { state: { ...s, since: e.now, talk: { ...s.talk, phase: 'checking', send: true } }, effect: { ...to, what: 'finish' } } : same;
   }
   if (at.name === 'map' && e.type === 'swipe') {

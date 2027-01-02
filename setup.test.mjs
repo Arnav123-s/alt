@@ -113,9 +113,11 @@ test('helper settings keep where the AI lives, and nothing else of the old ones'
   assert.equal(helperSafe(y, list(['web']), 'answer'), true); assert.equal(helperSafe(y, list(['web', 'terminal']), 'answer'), false); assert.equal(helperSafe(y, '', 'answer'), false); assert.equal(helperSafe(y.replace('acp: [web]', 'acp: [web, terminal]'), list(['web']), 'answer'), false); assert.equal(helperSafe(y.replace(', terminal', ''), list(['web']), 'answer'), false);
   assert.equal(toolsIn(list(['web'])).length, TOOLS.length);
 });
-test('the AIs: nothing set gives the three of OpenCode Go; an own AI stands alone, with more if you add them', () => {
-  const m = minds({}); assert.deepEqual([m.first.id, ...m.more.map((x) => x.id), m.strong.id], ['muse', 'deepseek', 'kimi']); assert.equal(m.strong.model, 'opencode-go:kimi-k3.1-pro'); assert.equal(m.strong.perDay, 30); assert.equal(m.first.effort, 'high');
+test('the AIs: nothing set gives DeepSeek of OpenCode Go, Muse behind More, never Kimi; an own AI stands alone, with more if you add them', () => {
+  const m = minds({}); assert.deepEqual([m.first.id, ...m.more.map((x) => x.id), m.strong.id], ['deepseek', 'muse', 'deepseek-paid']); assert.equal(m.more[0].extra, true); assert.equal(m.strong.model, 'opencode-go:deepseek-v4.1-flash'); assert.equal(m.first.model, m.strong.model, 'said by name, not left to the profile'); assert.equal(m.strong.perDay, 30); assert.equal(m.first.effort, 'high');
   assert.equal(minds({ strong: { model: 'other', perDay: 5 } }).strong.model, 'opencode-go:other');
+  const d = minds({ opencode: true }); assert.deepEqual([d.first.model, d.first.effort, d.strong.model, d.more.length], ['opencode/deepseek-v4.1-flash-free', 'max', 'opencode-go/deepseek-v4.1-flash', 2]); assert.deepEqual(d.more.map((x) => [x.id, x.model, !!x.free, x.extra]), [['muse', 'opencode/muse-ember-1.1-free', true, true], ['muse-paid', 'opencode-go/muse-ember-1.1', false, true]]); assert.equal([d.first, ...d.more, d.strong].some((x) => /kimi/i.test(x.model)), false, 'no Kimi'); assert.ok(d.first.via && d.strong.via); assert.equal(minds({ opencode: 'x' }).first.via, undefined);
+  const f = minds({ opencode: true, plan: false }); assert.deepEqual([f.first.id, f.more.map((x) => x.id), f.strong], ['deepseek', ['muse'], null], 'nobody signed in there: only the free ones');
   const o = minds({ ai: 'own', aiName: 'Claude', models: [{ id: 'gpt', name: 'ChatGPT', model: 'openai:x' }, { id: 'BAD ID', name: 'x', model: 'y' }] }); assert.equal(o.first.name, 'Claude'); assert.deepEqual(o.more.map((x) => x.id), ['gpt']); assert.equal(o.strong, null);
   assert.equal(minds({ ai: 'own', strong: { name: 'Big', model: 'openai:big' } }).strong.model, 'openai:big');
 });

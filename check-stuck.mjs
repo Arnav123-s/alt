@@ -40,7 +40,7 @@ try {
   run(`npx vite --port ${SCREENS} --bypass-lock`, join(here, 'app')); await until(async () => (await fetch(`http://127.0.0.1:${SCREENS}/setup.json`)).ok, 20_000);
   run(`evenhub-simulator --automation-port ${SIM} http://127.0.0.1:${SCREENS}/`, here, { WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP}` }); await until(async () => (await fetch(`${sim}/screenshot/glasses`)).ok, 30_000); await wait(3000);
   if (LINK) {
-    const png = async () => Buffer.from(await (await fetch(`${sim}/screenshot/glasses`)).arrayBuffer()), dots = async () => lit(await png(), 0, 576), set = (x) => inside(`Object.assign(g2break, ${JSON.stringify(x)}); 'ok'`), question = async () => { await press('click'); await press('click'); };
+    const png = async () => Buffer.from(await (await fetch(`${sim}/screenshot/glasses`)).arrayBuffer()), dots = async () => lit(await png(), 0, 576), set = (x) => inside(`Object.assign(g2break, ${JSON.stringify(x)}); 'ok'`), question = async () => { await press('click'); };
     const half = process.argv[3], listen = async () => {
       // Listen, while the microphone does not start at first.
       await set({ mic: true }); await press('click'); await wait(1500); await set({ mic: false }); const none = heardS, from = await until(() => heardS > none + 0.5, 25_000); report('A microphone that hangs is started again by itself', from, `, ${from} s after it worked again`);
@@ -66,14 +66,14 @@ try {
     throw 'done';
   }
   // The listener needs 14 seconds. The phone used to give up after 12 and throw your words away.
-  slowWords = 14_000; await press('down', 2); await press('click'); await wait(800); await press('click'); await wait(1500); await press('click'); // done speaking long before it is awake
-  const words = await until(() => ask.thread().length === 1, 30_000); report('Ask: the listener wakes slowly, and your words still arrive', Number(words) > 5, `, ${words} s after the tap`); slowWords = 0;
+  slowWords = 14_000; await press('down', 2); await press('click'); await says(/tap to talk/i); await press('click'); await wait(1500); const atTap = await lens(); await press('click'); // done speaking long before it is awake
+  const words = await until(() => ask.thread().length === 1, 30_000); report('Ask: the listener wakes slowly, and your words still arrive', Number(words) > 5, `, ${words} s after the tap${words ? '' : `; on the lens at the tap: ${atTap}; now: ${await lens()}`}`); slowWords = 0;
   // Two looks get lost in a row.
   await wait(1200); let n = 0; lose = (u) => u === '/api/state' && n++ < 2; const seen = []; for (let i = 0; i < 25; i++) { seen.push(await lens()); await wait(200); } lose = () => false; report('Two lost looks: the chat stays on the lens', broken >= 2 && seen.every((x) => /Answer number 1/.test(x) && !/is off/.test(x)), `, ${broken} lost`);
   // The phone starts the page again.
   await again(); const back = await until(async () => /Answer number 1/.test(await lens()), 10_000); await shot('stuck-1-again'); report('The page starts again in Ask: back in the same chat', back, `, ${back} s`);
   // An AI that never answers.
-  hang = true; await press('click'); await press('click'); await send(); await until(() => ask.state().status === 'busy', 8000); await wait(3500); await shot('stuck-2-busy'); await press('click'); const stopped = await until(() => ask.state().status === 'done', 4000); await wait(1200); await shot('stuck-3-stopped');
+  hang = true; await press('click'); await send(); await until(() => ask.state().status === 'busy', 8000); await wait(3500); await shot('stuck-2-busy'); await press('click'); const stopped = await until(() => ask.state().status === 'done', 4000); await wait(1200); await shot('stuck-3-stopped');
   report('An AI that hangs: one tap stops it', stopped && /Stopped/.test(await lens())); hang = false; await press('click'); await send(); report('... and the next question gets its answer', await until(() => ask.thread().length === 2, 10_000));
   // Listen: the page starts again while the computer does not answer at first.
   await press('double_click'); await press('up', 2); await press('click'); report('Listening', await until(() => live.view().live?.on && live.view().live.hearing, 10_000)); const id = live.view().live.id; live.view().live; await wait(1000);

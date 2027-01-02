@@ -73,14 +73,14 @@ test('turned on, "Hey Alt, browse for ..." goes to the AI; an address is just op
 });
 test('from the answer, the page it used opens in the reader, and back leads to the answer', () => {
   let s = { ...withAI(boot()), browse: true }; s = hey(s, 'browse for cats').state; s = withAI(s, { status: 'done', asked: 'cats', reply: 'They purr.\n\nFrom: https://www.cats.org/a?b=1' });
-  s = update(s, { type: 'tap', now: later() }).state; const r = tapOn(s, 'Open the page'); assert.deepEqual(r.effect, { do: 'webopen', url: 'https://www.cats.org/a?b=1' }); assert.deepEqual(r.state.stack.map((x) => x.name), ['home', 'chat', 'webpage']);
+  s = update(s, { type: 'swipe', by: 1, now: later() }).state; const r = tapOn(s, 'Open the page'); assert.deepEqual(r.effect, { do: 'webopen', url: 'https://www.cats.org/a?b=1' }); assert.deepEqual(r.state.stack.map((x) => x.name), ['home', 'chat', 'webpage']);
   assert.equal(view(update(r.state, { type: 'back', now: later() }).state).title, 'Browse');
   s = withAI(s, { status: 'done', asked: 'cats', reply: 'They purr.\n\nFrom: general knowledge' }); assert.equal(view(s).items.some((i) => i.label === 'Open the page'), false);
 });
-test('from an answer of Ask, one tap or "look it up" reads the pages for the same question; not on Home, and only when it is on', () => {
+test('from an answer of Ask, its list or "look it up" reads the pages for the same question; not on Home, and only when it is on', () => {
   const base = withAI(boot()), a = { id: 'ask', name: 'Ask', chat: true, quick: true, ready: true, status: 'done', asked: 'When does the museum open?', reply: 'At nine, I think.', error: '', tool: '' }, hp = base.status.hp;
   const at = (browse) => ({ ...base, browse, status: { hp: { ...hp, can: { ask: true, browse: true }, agents: [a, ...hp.agents] } }, stack: [{ name: 'home', key: 'Ask' }, { name: 'chat', device: 'hp', agent: 'ask', page: 0 }] });
-  const list = (s) => update(s, { type: 'tap', now: later() }).state, sent = { do: 'send', device: 'hp', agent: 'browse', text: 'When does the museum open?' };
+  const list = (s) => update(s, { type: 'swipe', by: 1, now: later() }).state, sent = { do: 'send', device: 'hp', agent: 'browse', text: 'When does the museum open?' };
   let r = tapOn(list(at(true)), 'Browse for it'); assert.deepEqual(r.effect, sent); assert.equal(view(r.state).title, 'Browse');
   for (const said of ['look it up', 'Look that up.', 'browse for it', 'search the web for this']) assert.deepEqual(hey(at(true), said).effect, sent, said);
   assert.equal(view(list(at(false))).items.some((i) => i.label === 'Browse for it'), false); assert.notEqual(hey(at(false), 'look it up').effect?.agent, 'browse');

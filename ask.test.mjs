@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { copies, createAsk, readDrawing } from './ask.mjs';
+import { copies, createAsk } from './ask.mjs';
+import { readDrawing } from './drawing.mjs';
 import { createPlan, readUsage } from './plan.mjs';
 import { createMemory, createStore } from './store.mjs';
 import { createRelay } from './relay.mjs';
@@ -135,6 +136,12 @@ test('Ask can send it only once, and never with a piece of your notes', async (t
 });
 test('without the helper Ask still answers', async (t) => { const x = rig(t, { helper: { free: () => false } }), turns = ['BROWSE: museum hours', says('Around nine, not checked.')]; inTurn(x, turns); assert.equal((await x.say(x.quick, 'museum?')).reply, 'Around nine, not checked.'); assert.match(x.asked[1], /not there now/); });
 
+test('a free AI that is full says so by name, and a small job thinks less', async (t) => {
+  const how = [], h = { warm: async () => {}, rest() {}, close: async () => {}, ask: async (q, o) => { how.push(o.effort); if (/Latest words/.test(q)) throw Object.assign(new Error('limit'), { status: 429 }); return 'zoom in'; } };
+  const one = createAsk({ models: [{ id: 'deepseek', name: 'DeepSeek', small: 'low', hermes: h }] }); assert.equal((await one.order('make it bigger')).say, 'zoom in'); await one.send('Why?'); for (let i = 0; i < 50 && one.state().status === 'busy'; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.match(one.state().error, /DeepSeek is full/); assert.deepEqual(how, ['low', undefined]);
+});
+
 // One chat, several AIs.
 const several = (t, more = {}) => {
   const x = rig(t), asked = [], forgot = [], mind = (id, o) => ({ id, name: id[0].toUpperCase() + id.slice(1), about: `${id}!`, hermes: { warm: async () => {}, rest() {}, close: async () => {}, forget: async () => { forgot.push(id); }, ask: async (q, how) => { asked.push([id, q]); const r = (more.reply ?? ((who) => says(`${who} says so.`)))(id); if (r instanceof Error) throw r; how.onText(r); return r; } }, ...o });
@@ -167,11 +174,53 @@ test('"none" is for talks it only overhears: in Ask it is asked once more, and t
   x.reply = () => 'None.'; await x.quick.send('And when?'); for (let i = 0; i < 200 && x.quick.state().status === 'busy'; i++) await new Promise((r) => setTimeout(r, 5));
   assert.equal(x.quick.state().reply, ''); assert.match(x.quick.state().error, /No answer came/); assert.equal(x.asked.length, 4, 'only once more');
 });
-test('about an open note: its words go along each time, other notes stay out, and another note is a clean start', async (t) => {
+test('about an open note: its words go along each time, other notes stay out, and the chat goes on when you open another', async (t) => {
   const x = rig(t); mkdirSync(join(x.vault, 'Asks')); writeFileSync(join(x.vault, 'Asks', '2026-12-30 09-15 Light.md'), 'Chlorophyll in the greenhouse project was measured twice.');
   const a = { id: 'a', title: 'Photosynthesis', group: 'Biology', day: '2026-12-30', text: 'Chlorophyll catches light. '.repeat(1000) }, b = { ...a, id: 'b', title: 'Budget', text: 'The printer is too expensive.' };
   await x.say(x.quick, 'What does chlorophyll do?', { note: a }); assert.match(x.asked[0], /NOTE "Photosynthesis" \(Biology, 2026-12-30\)\nChlorophyll catches/); assert.doesNotMatch(x.asked[0], /greenhouse/); assert.ok(x.asked[0].length < 25_000);
   await x.say(x.quick, 'And at night?', { note: a }); assert.match(x.asked[1], /What does chlorophyll do\?/); assert.match(x.asked[1], /NOTE "Photosynthesis"/); assert.equal(x.forgot, 0);
-  await x.say(x.quick, 'What costs too much?', { note: b }); assert.match(x.asked[2], /printer/); assert.doesNotMatch(x.asked[2], /chlorophyll|Photosynthesis/i); assert.equal(x.forgot, 1); assert.equal(x.quick.thread().length, 1);
-  await x.say(x.quick, 'What does chlorophyll do?'); assert.doesNotMatch(x.asked[3], /NOTE "|printer/); assert.match(x.asked[3], /greenhouse/); assert.equal(x.quick.thread().length, 1);
+  await x.say(x.quick, 'What costs too much?', { note: b }); assert.match(x.asked[2], /printer/); assert.doesNotMatch(x.asked[2], /NOTE "Photosynthesis|catches light/); assert.equal(x.forgot, 0); assert.equal(x.quick.thread().length, 3);
+  await x.say(x.quick, 'What does chlorophyll do?'); assert.doesNotMatch(x.asked[3], /NOTE "|printer/); assert.match(x.asked[3], /greenhouse/); assert.equal(x.quick.thread().length, 4);
+});
+// An AI that can be told how to behave: full, slow to start, or without a sign of life.
+function moody(t, more = {}) {
+  const x = { how: 'fine', asked: 0, left: 0, kept: 0 }, answer = says('Fine.');
+  const hermes = { signs: true, called: 'OpenCode', full: () => x.left, out: () => x.left, warm: async () => { x.warmed = (x.warmed ?? 0) + 1; }, rest() {}, close: async () => {}, forget: async () => { x.kept++; }, ask: (q, o) => { x.asked++; return new Promise((yes, no) => {
+    o.signal.addEventListener('abort', () => no(new Error('Not needed any more.')));
+    if (x.how === 'full') return no(Object.assign(new Error('Free usage limit reached'), { status: 429, retryMs: 64 * 60_000 }));
+    if (x.how === 'starting') return; o.onSent(); if (x.how === 'silent') return;
+    if (x.how === 'thinks') { const s = setInterval(() => o.onLife('agent_thought_chunk'), 10); setTimeout(() => { clearInterval(s); o.onText(answer); yes(answer); }, 200); return; }
+    o.onText(answer); yes(answer);
+  }); } };
+  const other = { ...hermes, full: () => 0, out: () => 0, ask: async (q, o) => { o.onText(answer); return answer; } };
+  x.ask = createAsk({ models: [{ id: 'deepseek', name: 'DeepSeek', about: 'Free', hermes }, { id: 'paid', name: 'Paid', hermes: other }], quietMs: 40, goneMs: 120, ...more });
+  x.go = async () => { await x.ask.send('Why?'); x.saw = new Set(); const from = Date.now(); while (x.ask.state().status === 'busy' && Date.now() - from < 2500) { x.saw.add(x.ask.state().doing); await new Promise((r) => setTimeout(r, 5)); } return x.ask.state(); };
+  return x;
+}
+test('an AI that is full says so at once and for how long, in the list too, and a tap may offer the others', async (t) => {
+  const x = moody(t); x.how = 'full'; const from = Date.now(), s = await x.go(); assert.ok(Date.now() - from < 200); assert.equal(s.error, 'DeepSeek is full for 64 minutes.'); assert.equal(s.down, true);
+  x.left = 30 * 60_000; assert.equal(x.ask.state().models[0].about, 'Full for 30 minutes'); assert.equal(x.ask.state().models[0].full, true); assert.equal(x.ask.state().models[1].full, undefined);
+});
+test('an AI without a sign of life is given up soon; one that thinks long is not; starting is named', async (t) => {
+  const x = moody(t); x.how = 'silent'; let s = await x.go(); assert.equal(s.error, 'DeepSeek does not answer now.'); assert.equal(s.down, true); assert.ok(x.saw.has('No sign from DeepSeek yet...'));
+  x.how = 'thinks'; s = await x.go(); assert.equal(s.reply, 'Fine.'); assert.equal(s.down, false); assert.ok(!x.saw.has('No sign from DeepSeek yet...'));
+  x.how = 'starting'; await x.ask.send('Why?'); await new Promise((r) => setTimeout(r, 1100)); assert.equal(x.ask.state().doing, 'DeepSeek is starting...'); assert.equal(x.ask.state().status, 'busy', 'a slow start is no reason to give up'); x.ask.halt(); assert.equal(x.ask.state().doing, '');
+});
+test('once a day the AIs forget their copies, never while you use it, and the chat goes on', async (t) => {
+  let at = new Date(2027, 0, 5, 22, 0).getTime(); const x = moody(t, { now: () => at }); assert.equal(x.ask.daily(), false, 'nothing there'); await x.go();
+  at += 3 * 3600_000; assert.equal(x.ask.daily(), false, '1 at night is still the same evening'); at = new Date(2027, 0, 6, 4, 10).getTime(); const warm = x.warmed ?? 0, gone = x.kept; assert.equal(x.ask.daily(), true); assert.equal(x.ask.daily(), false, 'once'); assert.equal(x.ask.thread().length, 1); assert.equal(x.ask.state().reply, 'Fine.'); assert.equal(x.kept, gone + 1); assert.equal(x.warmed, warm + 1);
+  await x.go(); at += 1800_000; assert.equal(x.ask.daily(), false, 'used half an hour ago'); at = new Date(2027, 0, 7, 9, 0).getTime(); assert.equal(x.ask.daily(), true, 'a computer that slept at 4 does it later');
+});
+test('a picture goes with its question, to another AI as well, and is gone with the chat', async (t) => {
+  const got = [], mind = (id) => ({ id, name: id, hermes: { warm: async () => {}, rest() {}, close: async () => {}, forget: async () => {}, ask: async (q, o) => { got.push([id, o.pictures?.length ?? 0, /picture along/.test(q), /earlier in this chat/.test(q)]); if (id === 'blind' && o.pictures) throw Object.assign(new Error('no'), { status: 415 }); return says('13 cm'); } } });
+  const one = createAsk({ models: [mind('sees'), mind('other'), mind('blind')] }), say = async (text, o) => { await one.send(text, o); for (let i = 0; i < 100 && one.state().status === 'busy'; i++) await new Promise((r) => setTimeout(r, 5)); return one.state(); };
+  await say('How long is x?', { pictures: [{ type: 'image/jpeg', data: 'AA' }] }); await say('How long is x?', { model: 'other' }); assert.deepEqual(got, [['sees', 1, true, false], ['other', 1, true, false]]);
+  const s = await say('How long is x?', { model: 'blind' }); assert.match(s.error, /blind cannot see pictures/); assert.equal(s.down, true, 'one tap offers the others');
+  await say('And the area?', { model: 'sees' }); assert.deepEqual(got.at(-1), ['sees', 1, false, true]); one.fresh(); await say('Hello?', { model: 'sees' }); assert.deepEqual(got.at(-1), ['sees', 0, false, false]); assert.equal(JSON.stringify(one.state()).includes('"AA"'), false);
+});
+test('when every everyday AI of a computer is full it says so, so that another computer is asked; Muse behind "More" counts only if you picked it', async (t) => {
+  const mind = (id, more) => ({ id, name: id, ...more, hermes: { out: () => left[id] ?? 0, full: () => left[id] ?? 0, warm: async () => {}, rest() {}, close: async () => {}, forget: async () => {}, ask: async (q, o) => { o.onText('Fine.'); return 'Fine.'; } } }), left = {};
+  const one = createAsk({ models: [mind('deepseek'), mind('muse', { extra: true })] }); assert.equal(one.state().out, undefined); left.deepseek = 1000; assert.equal(one.state().out, true); left.deepseek = 0; assert.equal(one.state().out, undefined);
+  left.deepseek = 1000; await one.send('Why?', { model: 'muse' }); for (let i = 0; i < 100 && one.state().status === 'busy'; i++) await new Promise((r) => setTimeout(r, 5)); assert.equal(one.state().by === 'muse' ? one.state().out : undefined, undefined);
+  const paid = createAsk({ models: [mind('deepseek'), mind('deepseek-paid')] }); assert.equal(paid.state().out, undefined, 'the paid one steps in');
 });

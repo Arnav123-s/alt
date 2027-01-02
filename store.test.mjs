@@ -63,3 +63,8 @@ test('only the finished note says so, with when it began and how long it was', (
   const x = rig(t); mkdirSync(x.vault); const s = createStore(x), long = talk({ lines: [{ at: started, text: 'a' }, { at: started + 25 * 60_000, text: 'b' }] }), page = () => x.read('Talks', 'Biology', '2026-12-06 09-05 Biology.md');
   s.publish(long); assert.doesNotMatch(page(), /finished/); s.finish(long); assert.match(page(), /minutes: 25\nfinished: yes\n---/); assert.ok(page().includes(`began: ${new Date(started).toISOString()}`));
 });
+test('a drawing made in a talk is kept with its answer, on black, and goes when the talk is not kept', (t) => {
+  const x = rig(t), store = (mkdirSync(x.vault), createStore(x)), one = talk({ cards: [{ n: 3, at: started + 1, kind: 'answer', title: 'Graph of x squared', text: 'A U shape.', more: 'Lowest at 0.\nIt grows fast.', source: '', svg: '<svg viewBox="0 0 560 280"><path d="M1 1"/></svg>' }] });
+  const raw = () => readdirSync(join(x.vault, 'Raw')); store.publish(one); const svg = raw().find((f) => f.endsWith('.svg')), page = readFileSync(join(x.vault, 'Raw', raw().find((f) => f.endsWith('.md'))), 'utf8');
+  assert.ok(page.includes(`![[${svg}]]`)); assert.match(page, /A U shape\. Lowest at 0\. It grows fast\./); assert.match(readFileSync(join(x.vault, 'Raw', svg), 'utf8'), /^<svg[^>]*><rect[^>]*fill="black"/); store.forget(one); assert.deepEqual(raw(), []);
+});

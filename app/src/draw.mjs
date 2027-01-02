@@ -34,7 +34,7 @@ export function draw(v, layout) {
   // Names and road signs from the map can be any length: a box that overflows gets a scroll bar on the lens.
   const about = (width) => pxTruncate(v.about, width - 8 - SPARE), body = (width, rows) => fit(v.body, width, rows);
   const page = (...more) => ({ containerTotalNum: top.length + more.length, textObject: [...top, ...more] });
-  if (v.now) return page(...now(v.now));
+  if (v.now) return now(v, top);
   if (v.drawing) return drawing(v, top);
   if (v.chat) return page(...chat(v));
   if (v.buttons) return page(text(5, 'about', 0, TOP, W, tall(1), about(W), dim), text(6, 'body', 0, BODY, W, tall(6), body(W, 6)), ...v.items.map((it, i, all) => {
@@ -72,16 +72,20 @@ function map({ map: m }, top) {
   return { containerTotalNum: boxes.length + PARTS, textObject: boxes, imageObject: [...Array(PARTS)].map((_, i) => ({ containerID: 20 + i, containerName: `map${i}`, xPosition: W - MAP.width, yPosition: H - MAP.height + i * MAP.height / PARTS, width: MAP.width, height: MAP.height / PARTS })) };
 }
 
-// Listen: the answer on the left, one cue on the right, film subtitles below. The boxes never
-// move while it runs. Hiding the subtitles gives their room to the cards.
+// Listen: answers over the whole width, film subtitles in a frame below. A word card takes the top line for some seconds. The boxes
+// never change while it runs, so the lens never draws the page again. Both subtitle rows are one box: as two, sent one after the
+// other, the same line stood there twice for a moment at every new row. Hiding the subtitles gives their room to the answers.
 // Subtitle rows all start at one spot. The block is in the middle, not each row: a row centred by itself slides sideways
 // with every new word, just while you read it.
-const START = ' '.repeat(Math.round((W - 8 - ROOM.words.width) / 2 / getTextWidth(' ')));
-function now(n) {
-  const x = 352, count = n.subs ? 5 : 8, said = H - 2 * ROW - 8;
-  return [text(3, 'question', 0, TOP, x - 16, tall(1), n.title, dim), text(4, 'answer', 0, BODY, x - 16, tall(count), n.answer, n.oldAnswer ? dim : {}),
-    text(5, 'word', x, TOP, W - x, tall(1), n.word, dim), text(6, 'cue', x, BODY, W - x, tall(count), n.cue, n.oldCue ? dim : {}),
-    ...(n.subs ? [text(7, 'before', 0, said, W, tall(1), n.subs[0] && START + n.subs[0], dim), text(8, 'newest', 0, said + ROW, W, tall(1), n.subs[1] && START + n.subs[1])] : [])];
+const SUBS = { width: ROOM.words.width + 2 * 9 + SPARE, height: 2 * ROW + 12 };
+function now(v, [touch, header]) {
+  const n = v.now;
+  if (v.dark) return { containerTotalNum: 2, textObject: [touch, header] };
+  const mark = n.mark, title = pxTruncate(n.title, W - 8 - SPARE - (mark ? getTextWidth(mark) + 20 : 0)), y = TOP + ROW;
+  const all = [touch, text(2, 'header', 0, 0, W, tall(2), n.cue || header.content, n.cue ? {} : dim), text(3, 'question', 0, y, W, tall(1), mark ? title + push(mark, W - 8 - SPARE - getTextWidth(title), 1) : title, dim),
+    text(4, 'answer', 0, y + ROW, W, tall(n.subs ? ROOM.answer.rows : ROOM.answerTall.rows), n.answer.trimEnd(), n.old ? dim : {}),
+    ...(n.subs ? [text(7, 'subtitles', (W - SUBS.width) / 2, H - SUBS.height, SUBS.width, SUBS.height, n.subs[1] && `${n.subs[0] || ' '}\n${n.subs[1]}`, { ...edge, paddingLength: 5 })] : [])];
+  return { containerTotalNum: all.length, textObject: all };
 }
 
 // A chat: your words in a bubble on the right, made exactly as wide as they are, and a quiet line
@@ -94,5 +98,7 @@ function chat(v) {
   if (asked) { const w = Math.ceil(getTextWidth(asked)) + 18; out.push(text(3, 'asked', W - w, TOP, w, LINE, asked, { ...edge, paddingLength: 5, ...dim })); }
   const y = asked ? TOP + LINE + 4 : TOP;
   if (!said) out.push(text(6, 'body', 0, y, W, H - LINE - 4 - y, v.body, { paddingLength: 8, ...(v.quiet && dim) }));
+  // In Ask the bar has a frame, like the line you type in: it is also where your words appear, so speaking never draws the page again.
+  if (v.chat.box) return [...out, text(4, 'bar', 0, H - LINE, W, LINE, v.chat.hears ? bar : centre(bar, W - 20), { ...edge, paddingLength: 5, ...(!v.chat.hears && dim) })];
   return [...out, text(4, 'bar', 0, H - tall(1), W, tall(1), centre(bar, W - 8), said ? {} : dim)];
 }

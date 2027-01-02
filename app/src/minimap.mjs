@@ -8,6 +8,11 @@ import { ZOOMS, wordsOf } from './maps.mjs';
 export const MAP = { width: 144, height: 88 }, PARTS = 1;
 // From here on the battery of the glasses is nearly empty, in percent.
 export const LOW = 20;
+// At most this many signs at once, and only the next ones.
+const SIGNS = 2, SIGN = { stop: [11, 6], yield: [7, 6], light: [3, 8] };
+// Dot by dot, for a font is a blur at this size.
+const STOP = ['111011101110111', '100001001010101', '111001001010111', '001001001010100', '111001001110100'];
+const YIELD = ['1111111111111', '0110000000110', '0110000000110', '0011000001100', '0011000001100', '0001100011000', '0001100011000', '0000110110000', '0000110110000', '0000011100000', '0000001000000'];
 const ROOM = 1500;
 // The lens has 16 steps and the middle ones already look strong, so streets stay in the lowest three and nothing is at full brightness.
 const STEP = { water: 1, 1: 1, 2: 1, 3: 2, name: 3, way: 5, later: 3, turn: 7, me: 8 }, METRES = { 1: 2, 2: 5, 3: 9 }, LEAST = { 1: 1, 2: 2, 3: 4 }, MOST = { 1: 1, 2: 3, 3: 6 }, WAY = 6, NAMES = 2;
@@ -24,7 +29,8 @@ export function mapOf(s, land, { along, here, heading, scale, fix }, kept) {
   const { nav } = s, cameras = (nav.route.cameras ?? []).filter((c) => c > along).map((c) => { const p = pointAt(nav.route, c); return [p.lat, p.lon]; }), step = nav.route.steps[nav.at?.step ?? 1];
   // The way up to a little past your next turn, and the rest. Nothing to mark where the route ends.
   const at = nav.at && step ? nav.route.sofar[step.at] : 0, bend = at > along && at < nav.route.total - 1 ? Math.min(nav.route.total, at + 20 * scale) : nav.route.total;
-  return { here, heading, metresPerPixel: scale, kept, way: stretch(nav.route, along, bend), later: stretch(nav.route, bend, nav.route.total), turning: bend < nav.route.total, land, to: nav.to, cameras, car: nav.by !== 'walk', fast: Math.max(0, Math.min(1, ((fix?.pace ?? 0) - 10) / 12)), next: step?.say ?? '', named: wordsOf(s) !== 'none' };
+  const signs = (nav.route.signs ?? []).filter((x) => x.m > along + 2).slice(0, SIGNS).map((x) => ({ m: x.m, kind: x.kind, at: pointAt(nav.route, x.m), from: pointAt(nav.route, Math.max(0, x.m - 8)) }));
+  return { here, heading, signs, metresPerPixel: scale, kept, way: stretch(nav.route, along, bend), later: stretch(nav.route, bend, nav.route.total), turning: bend < nav.route.total, land, to: nav.to, cameras, car: nav.by !== 'walk', fast: Math.max(0, Math.min(1, ((fix?.pace ?? 0) - 10) / 12)), next: step?.say ?? '', named: wordsOf(s) !== 'none' };
 }
 // Every tone is drawn alone and then set as one solid step of the lens. With soft edges a thin faint street that fell between
 // two rows of dots became two halves too dark to show, so it blinked with every picture. Brighter things get an edge of half
@@ -42,7 +48,7 @@ export const show = (c) => { const all = c.createImageData(MAP.width, MAP.height
 // Which roads matter most. A slanted line costs the way to the glasses about 5 bytes for every row it crosses, and time with them: a
 // motorway with every side street around it came once a second. So in a car there is room for a number of rows, less the faster you go.
 const RANK = { motorway: 0, trunk: 0, primary: 1, secondary: 2, tertiary: 3 }, rankOf = (s) => RANK[s.kind] ?? (s.width > 2 ? 2 : s.width > 1 ? 4 : 5), ALL = 5, FULL_ROOM = 370, FAST_ROOM = 165, SHEETS = [...Array(ALL + 1)].map(() => new Uint8Array(MAP.width * MAP.height));
-export function drawMap(c, { here, heading = 0, metresPerPixel: scale, way, later = [], turning = false, land, to, cameras = [], car = false, fast = 0, next = '', named = true, kept = new Map() }) {
+export function drawMap(c, { here, heading = 0, metresPerPixel: scale, way, later = [], turning = false, land, to, cameras = [], signs = [], car = false, fast = 0, next = '', named = true, kept = new Map() }) {
   const { width: w, height: h } = MAP, on = flat(here.lat, here.lon), a = -heading * Math.PI / 180, cx = w / 2, cy = h * 0.8, cos = Math.cos(a), sin = Math.sin(a);
   // Across and ahead, in dots.
   const lay = (p) => { const [x, y] = on(p), u = x / scale, v = y / scale; return [u * cos - v * sin, -(u * sin + v * cos)]; };
@@ -58,7 +64,7 @@ export function drawMap(c, { here, heading = 0, metresPerPixel: scale, way, late
   clean(c);
   // Not in a car: a river is large, and its edges cost a fifth of the speed.
   if (!car && land?.water?.length) ink(c, STEP.water, () => { for (const x of land.water) area(x); });
-  const roads = (land?.streets ?? []).filter((s) => s.width > 1 || scale < 1).map((s) => ({ ...s, list: pieces(s.line) })).filter((s) => s.list.length);
+  const roads = (land?.streets ?? []).filter((s) => s.width > 1 || scale < 1 || (car && s.kind === 'service')).map((s) => ({ ...s, list: pieces(s.line) })).filter((s) => s.list.length);
   const wide = (k) => Math.min(MOST[k], Math.max(LEAST[k], METRES[k] / scale)), room = FULL_ROOM + (FAST_ROOM - FULL_ROOM) * fast, was = kept.rank ?? ALL; let rank = 0, sum = 0;
   // Each kind of road on a sheet of its own, the biggest first: how many edges does it add? Overlapping lines count once.
   for (let k = 0; k <= ALL; k++) {
@@ -76,13 +82,27 @@ export function drawMap(c, { here, heading = 0, metresPerPixel: scale, way, late
     const [x, y] = put(lay(way.at(-1))), [fx, fy] = put(lay(way.at(-2))), d = Math.hypot(x - fx, y - fy) || 1, dx = (x - fx) / d, dy = (y - fy) / d, k = 0.8;
     solid([[x + dx * 11 * k, y + dy * 11 * k], [x - dx * 4 * k - dy * 10 * k, y - dy * 4 * k + dx * 10 * k], [x - dx * 4 * k + dy * 10 * k, y - dy * 4 * k - dx * 10 * k]], STEP.turn, 5, round([x, y], 11 * k + 6));
   }
-  for (const p of cameras) { const v = lay(p); if (v[1] < BACK) continue; const [x, y] = put(v); ink(c, 0, () => c.fillRect(x - 7, y - 7, 14, 14), round([x, y], 9)); ink(c, STEP.me, () => { c.lineWidth = 2; c.strokeRect(x - 5, y - 5, 10, 10); }, round([x, y], 9)); }
+  const marks = []; for (const p of cameras) { const v = lay(p); if (v[1] < BACK) continue; const [x, y] = put(v); marks.push(round([x, y], 9)); ink(c, 0, () => c.fillRect(x - 7, y - 7, 14, 14), round([x, y], 9)); ink(c, STEP.me, () => { c.lineWidth = 2; c.strokeRect(x - 5, y - 5, 10, 10); }, round([x, y], 9)); }
   if (to && lay([to.lat, to.lon])[1] > BACK) { const [x, y] = put(lay([to.lat, to.lon])); const ring = new Path2D(); ring.arc(x, y, 9, 0, 7); ink(c, 0, () => c.fill(ring), round([x, y], 13)); ink(c, STEP.me, () => { c.lineWidth = 4; c.stroke(ring); }, round([x, y], 13)); }
   // Names stand upright and never cover the way or each other. The street of your next turn comes first, then big roads.
   // A name stays at its own spot on the street and moves along with it, until it leaves the map or gets in the way.
   const spotOf = ([x, y]) => { const d = cy - y, v = d, u = x - cx, k = Math.PI / 180 * 6_371_000; return [here.lat + (v * cos + u * sin) * scale / k, here.lon + (u * cos - v * sin) * scale / (k * Math.cos(here.lat * Math.PI / 180))]; }, stay = new Map();
-  const taken = [[cx - 14, cy - 16, cx + 14, cy + 14]], hits = (b) => taken.some((t) => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1]);
+  const taken = [[cx - 14, cy - 16, cx + 14, cy + 14], ...marks], hits = (b) => taken.some((t) => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1]);
   for (const [A, B] of path) { const n = Math.ceil(Math.hypot(B[0] - A[0], B[1] - A[1]) / 6); if (n < 200) for (let i = 0; i <= n; i++) { const x = A[0] + (B[0] - A[0]) * i / n, y = A[1] + (B[1] - A[1]) * i / n, r = 6; if (x > 0 && x < w && y > 0 && y < h) taken.push([x - r, y - r, x + r, y + r]); } }
+  // A sign stands beside your way, on the right if there is room, and never on the turn or the way itself: no room, no sign.
+  const sides = new Map(), tip = turning && way.length > 1 ? round(put(lay(way.at(-1))), 13) : null, goal = to ? round(put(lay([to.lat, to.lon])), 13) : null; if (tip) taken.push(tip); if (goal) taken.push(goal);
+  for (const { m, kind, at, from } of signs) {
+    const v = lay([at.lat, at.lon]), u = lay([from.lat, from.lon]), l = Math.hypot(v[0] - u[0], v[1] - u[1]); if (v[1] < BACK || !l) continue;
+    const [px, py] = put(v), [W, H] = SIGN[kind], rx = (v[1] - u[1]) / l, ry = (v[0] - u[0]) / l, out = 9 + Math.abs(rx) * W + Math.abs(ry) * H, was = kept.sides?.get(m) ?? 1;
+    // It stays on the side where it was, or it would jump across the road while you drive.
+    const side = [was, -was].find((k) => { const x = px + rx * out * k, y = py + ry * out * k; return x > W && x < w - W && y > H && y < h - H && !taken.slice(1).some((t) => x - W < t[2] && x + W > t[0] && y - H < t[3] && y + H > t[1]); }); if (!side) continue;
+    const x = Math.round(px + rx * out * side), y = Math.round(py + ry * out * side), box = [x - W - 3, y - H - 3, x + W + 3, y + H + 3], dots = (rows, left, top) => rows.forEach((row, j) => [...row].forEach((d, i) => d === '1' && c.fillRect(left + i, top + j, 1, 1)));
+    ink(c, 0, () => c.fillRect(x - W - 1, y - H - 1, W * 2 + 2, H * 2 + 2), box);
+    if (kind === 'light') ink(c, STEP.turn, () => { for (const d of [-5, 0, 5]) c.fillRect(x - 1, y + d - 1, 3, 3); }, box);
+    else if (kind === 'stop') { ink(c, STEP.later, () => { c.fillRect(x - 8, y - 5, 17, 1); c.fillRect(x - 8, y + 5, 17, 1); c.fillRect(x - 10, y - 3, 1, 7); c.fillRect(x + 10, y - 3, 1, 7); for (const [a, b] of [[-9, -4], [9, -4], [-9, 4], [9, 4]]) c.fillRect(x + a, y + b, 1, 1); }, box); ink(c, STEP.me, () => dots(STOP, x - 7, y - 2), box); }
+    else ink(c, STEP.turn, () => dots(YIELD, x - 6, y - 5), box);
+    sides.set(m, side); taken.push([x - W - 2, y - H - 2, x + W + 2, y + H + 2]);
+  }
   const names = new Map(); for (const n of (named && land?.names) || []) { const x = names.get(n.name) ?? { width: 0, lines: [] }; x.width = Math.max(x.width, n.width); x.lines.push(n.line); names.set(n.name, x); }
   const shown = (x) => x.width > (rank > 3 ? 1 : rank > 1 ? 2 : 3), order = [...names].filter(([name, x]) => shown(x) || next.includes(name)).map(([name, x]) => ({ name, rank: next.includes(name) ? 9 : x.width + (kept.has(name) ? 4 : 0), spots: x.lines.flatMap(pieces).flatMap(([A, B]) => { const n = Math.min(40, Math.ceil(Math.hypot(B[0] - A[0], B[1] - A[1]) / 14)); return [...Array(n + 1)].map((_, i) => [A[0] + (B[0] - A[0]) * i / (n || 1), A[1] + (B[1] - A[1]) * i / (n || 1)]); }).filter(([x, y]) => x > 0 && x < w && y > 10 && y < h - 10) })).filter((x) => x.spots.length > 1).sort((x, y) => y.rank - x.rank || y.spots.length - x.spots.length);
   c.font = '600 15px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; let count = 0;
@@ -99,6 +119,6 @@ export function drawMap(c, { here, heading = 0, metresPerPixel: scale, way, late
   }
   solid([[cx, cy - 12], [cx + 9, cy + 9], [cx, cy + 4], [cx - 9, cy + 9]], STEP.me, 5, round([cx, cy], 18));
   show(c);
-  stay.rank = rank; stay.quick = quick;
+  stay.rank = rank; stay.quick = quick; stay.sides = sides;
   return stay;
 }

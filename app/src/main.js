@@ -19,7 +19,7 @@ import settings from '../settings.json';
 const KEY = 'g2hub';
 const bridge = await waitForEvenAppBridge();
 // Only for the checks and the film: be as slow as real glasses are over Bluetooth (?bluetooth). Not in the packed app.
-if (import.meta.env.DEV && new URLSearchParams(location.search).has('bluetooth')) { const { detail } = await import('./detail.mjs'); for (const [name, ms] of [['updateImageRawData', 150], ['textContainerUpgrade', 59], ['rebuildPageContainer', 165]]) { const real = bridge[name].bind(bridge); bridge[name] = async (x) => { const more = x.containerName?.startsWith('map') ? detail(steps()) * 0.15 : 0; await new Promise((r) => setTimeout(r, ms + more)); return real(x); }; } }
+if (import.meta.env.DEV && new URLSearchParams(location.search).has('bluetooth')) { const { detail } = await import('./detail.mjs'); for (const [name, ms] of [['updateImageRawData', 150], ['textContainerUpgrade', 59], ['rebuildPageContainer', 165]]) { const real = bridge[name].bind(bridge); bridge[name] = async (x) => { const more = x.containerName?.startsWith('map') ? detail(steps()) * 0.15 : 0; await new Promise((r) => setTimeout(r, ms + more)); const ok = await real(x); (window.g2writes ??= []).push([Date.now(), name, x.containerName ?? '', x.content ?? x.textObject?.map((t) => [t.containerName, t.content])]); return ok; }; } }
 // A Bluetooth link that loses every seventh map picture (?bluetooth=losing).
 if (import.meta.env.DEV && new URLSearchParams(location.search).get('bluetooth') === 'losing') { const real = bridge.updateImageRawData.bind(bridge); let n = 0; bridge.updateImageRawData = async (x) => (++n % 7 ? real(x) : 'sendFailed'); }
 // The same for a microphone that takes a second to start (?slowmic).
@@ -42,10 +42,13 @@ let shown = null, swiped = 0;
 let queue = Promise.resolve(), waiting = false, later = null, read = {}, fading = null;
 const READ_MS = 60_000, words = createAgain();
 // Something did not arrive on the glasses: draw again, soon.
-const redo = () => { const ms = words.lost(); if (ms) { clearTimeout(later); later = setTimeout(() => { later = null; render(); }, ms); } };
+const redo = () => { const ms = words.lost(); if (ms) { clearTimeout(later); later = null; again(ms); } };
 const NUMBERS = ['then', 'foot'], NUMBERS_MS = 3000, numbers = {};
-// Subtitles change at most three times a second: each change is sent over Bluetooth, and nobody reads faster.
-const WORDS = ['before', 'newest'], WORDS_MS = 300; let wordsAt = 0;
+// In a talk subtitles change at most three times a second and a growing answer less often: each change is sent over Bluetooth, and nobody
+// reads faster. Subtitles go first, so they never wait behind an answer.
+const PACE = { subtitles: 300, answer: 600 }, paced = {};
+// Draw again after this long, or sooner if something else already asked for that.
+let laterAt = 0; const again = (ms) => { const at = Date.now() + ms; if (later && laterAt <= at) return; clearTimeout(later); laterAt = at; later = setTimeout(() => { later = null; render(); }, ms); };
 const render = () => { if (waiting) return; waiting = true; queue = queue.then(async () => { waiting = false; await paint(); }).catch((e) => console.error('draw failed', e?.message)); };
 async function paint() {
   const t = new Date();
@@ -64,15 +67,17 @@ async function paint() {
     if (v.map) tally.pages++;
     if (!ok) { console.warn('page refused', screen(state).name, page.containerTotalNum); redo(); return; }
   } else {
-    const early = v.now ? wordsAt + WORDS_MS - Date.now() : 0;
-    for (const t of page.textObject) {
+    for (const t of v.now ? page.textObject.toSorted((a, b) => (b.containerName === 'subtitles') - (a.containerName === 'subtitles')) : page.textObject) {
       const old = shown.page.textObject.find((o) => o.containerID === t.containerID);
       if (old.content === t.content && old.textColor === t.textColor) continue;
       if (lostOne) { Object.assign(t, { content: old.content, textColor: old.textColor }); continue; }
-      if (v.now && WORDS.includes(t.containerName)) { if (early > 0) { Object.assign(t, { content: old.content, textColor: old.textColor }); later ??= setTimeout(() => { later = null; render(); }, early); continue; } wordsAt = Date.now(); }
+      // Only words that grow wait their turn: another answer, or a swipe, shows at once.
+      const pace = v.now && PACE[t.containerName], early = pace ? (paced[t.containerName] ?? 0) + pace - Date.now() : 0;
+      if (early > 0 && (t.containerName === 'subtitles' || t.content.startsWith(old.content.trimEnd().slice(0, 40)))) { Object.assign(t, { content: old.content, textColor: old.textColor }); again(early); continue; }
+      if (pace) paced[t.containerName] = Date.now();
       // A new speed or time left can wait: only the numbers changed, and each change costs the map half a picture.
       const due = (numbers[t.containerID] ?? 0) + NUMBERS_MS - Date.now();
-      if (v.map && NUMBERS.includes(t.containerName) && due > 0 && old.textColor === t.textColor && old.content.replace(/\d+/g, '0') === t.content.replace(/\d+/g, '0')) { t.content = old.content; later ??= setTimeout(() => { later = null; render(); }, due); continue; }
+      if (v.map && NUMBERS.includes(t.containerName) && due > 0 && old.textColor === t.textColor && old.content.replace(/\d+/g, '0') === t.content.replace(/\d+/g, '0')) { t.content = old.content; again(due); continue; }
       // While the map moves, words go one at a time between two pictures: at a corner they all change, and the map would stand still for them.
       if (v.map && wrote) { Object.assign(t, { content: old.content, textColor: old.textColor }); more = true; continue; }
       wrote = true; numbers[t.containerID] = Date.now(); const sent = await bridge.textContainerUpgrade(new TextContainerUpgrade({ containerID: t.containerID, containerName: t.containerName, contentOffset: 0, contentLength: 0, content: t.content, textColor: t.textColor ?? 4 })).catch(() => false);
@@ -97,11 +102,11 @@ const alike = (a, b) => a && a.length === b.length && a.every((x, i) => x === b[
 async function paintDrawing(d, page) {
   // The next part of a web page: what is still waiting of the last one is dropped, and a quarter that stays the same is not sent again.
   if (d.look && art.key !== `look ${d.look}`) { if (sight.n !== d.look) return; art = { key: `look ${d.look}`, tiles: sight.tiles, done: 0, page: art.page, up: art.up, on: art.on ?? [] }; }
-  const key = d.look ? art.key : `${d.device} ${d.agent} ${d.n}`, say = (text) => { state = update(state, { type: 'note', text }).state; render(); };
+  const key = d.look ? art.key : `${d.device} ${d.agent} ${d.talk ?? ''} ${d.n}`, say = (text) => { state = update(state, { type: 'note', text }).state; render(); };
   if (art.key !== key) {
     art = { key, tiles: null, done: 0, page };
     const mine = art, device = state.devices.find((x) => x.id === d.device);
-    call(device, `/api/drawing?${new URLSearchParams({ deviceId: d.device, agent: d.agent })}`, null, 20_000).then(async ({ svg }) => { mine.tiles = await tilesOf(svg); if (art === mine) render(); }).catch((x) => { console.info('drawing', x?.message); if (art === mine) { art = { key: '', tiles: null, done: 0, page: '' }; if (view(state).drawing) { act({ type: 'swipe', by: -1 }); say('The drawing did not come'); } } });
+    call(device, d.agent === 'live' ? `/api/live/drawing?${new URLSearchParams({ deviceId: d.device, n: d.n })}` : `/api/drawing?${new URLSearchParams({ deviceId: d.device, agent: d.agent })}`, null, 20_000).then(async ({ svg }) => { mine.tiles = await tilesOf(svg); if (art === mine) render(); }).catch((x) => { console.info('drawing', x?.message); if (art === mine) { art = { key: '', tiles: null, done: 0, page: '' }; if (view(state).drawing) { act({ type: 'swipe', by: -1 }); say('The drawing did not come'); } } });
     return;
   }
   if (art.page !== page || !art.up) { art.page = page; art.done = 0; art.up = true; art.on = []; }
@@ -149,7 +154,7 @@ async function paintMap() {
   if (!land) explore();
   const every = paceMs({ nav, battery: state.battery, mic: !!mic, bending });
   if (!todo.length) {
-    const key = [nav.n, nav.zoom, nav.swiped, nav.route.total, nav.leg, nav.route.cameras?.length, land?.lat, land?.lon, land?.part].join(), other = sent.length < PARTS || sent.some((x) => x.key !== key);
+    const key = [nav.n, nav.zoom, nav.swiped, nav.route.total, nav.leg, nav.route.cameras?.length, nav.route.signs?.length, land?.lat, land?.lon, land?.part].join(), other = sent.length < PARTS || sent.some((x) => x.key !== key);
     if (!other && t - began < every) return soon(every - (t - began));
     if (motion?.id !== glide(null, state, t).id) names = new Map();
     motion = glide(motion, state, t, late);
@@ -326,7 +331,7 @@ function opened() {
   call(use, '/api/page', { deviceId: use.id, model: state.model, again: !!before, at: at === 'chat' ? 'ask' : at === 'map' ? 'map' : /^live/.test(at) ? 'listen' : '' }).catch(() => {});
 }
 // A question gets a number of its own, so it can be sent again when the line drops without being asked twice.
-const sendOnce = (device, what) => { const once = crypto.randomUUID(); return persist(() => call(device, '/api/send', { ...what, once }, 15_000)); };
+const sendOnce = (device, what) => { const once = crypto.randomUUID(); return persist(() => call(device, '/api/send', { ...what, once }, what.pictures ? 45_000 : 15_000)); };
 // Live listening. Each reply to a piece of sound also brings the newest words.
 const me = crypto.randomUUID();
 let mic = null; // { device, sender } while this page is feeding sound
@@ -337,10 +342,12 @@ function restMic(device, l) {
   if (mic?.kind !== 'live' || mic.device.id !== device.id || !l?.on || rest === !!mic.rest) return;
   mic.rest = rest; mic.heard = Date.now(); bridge.audioControl(!rest, AudioInputSource.Glasses);
 }
-async function micOn(device, kind = 'live') {
+// ready: the computer's yes. Until then the sound waits here, so the microphone need not wait for it. on: it is on already.
+async function micOn(device, kind = 'live', { ready, on } = {}) {
   if (mic?.kind === 'wake') await hush();
   if (mic) { if (kind === 'live' && mic.kind === 'live') return; throw new Error('The microphone is already in use'); }
   const post = async ({ pcm, seq, missed, since, you, them }) => {
+    await ready;
     const q = new URLSearchParams({ deviceId: device.id, client: me, seq, missed, late: ((Date.now() - since) / 1000).toFixed(1), you, them });
     const r = await fetch(`${device.url}/api/${kind}/audio?${q}`, { method: 'POST', signal: AbortSignal.timeout(5000), headers: { Authorization: `Bearer ${device.token}`, 'Content-Type': 'application/octet-stream' }, body: pcm });
     const j = await r.json();
@@ -360,8 +367,8 @@ async function micOn(device, kind = 'live') {
     if (kind !== 'talk' && state.hey) { hears(heard?.hears ?? null); if (heard?.order && heard.order.n > own.order) { own.order = heard.order.n; touched = Date.now(); act({ type: 'order', text: heard.order.text }).then(() => console.info('order:', screen(state).name)).catch((x) => console.error('order', x?.message)); } }
     else if (state.talk?.phase === 'listening') { state = update(state, { type: 'talk', value: { ...state.talk, text: j.text } }).state; render(); }
   };
-  const own = mic = { device, kind, sender: createSender(post, { mostS: kind === 'live' ? 15 : 30 }), heard: Date.now(), reached: Date.now(), order: kind === 'live' ? state.data[`live:${device.id}`]?.live?.order?.n ?? -1 : -1 };
-  if (!await bridge.audioControl(true, AudioInputSource.Glasses)) { micOff(own); throw new Error('The microphone did not start'); }
+  const own = mic = { device, kind, sender: createSender(post, { mostS: kind === 'live' ? 15 : 30, ...(kind === 'talk' && { smallest: 3200 }) }), heard: Date.now(), reached: Date.now(), order: kind === 'live' ? state.data[`live:${device.id}`]?.live?.order?.n ?? -1 : -1 };
+  if (!on && !await bridge.audioControl(true, AudioInputSource.Glasses)) { micOff(own); throw new Error('The microphone did not start'); }
   return own;
 }
 // Only when the computer has never heard of a talk: one that ended, here or in another copy of this page, stays ended.
@@ -408,7 +415,7 @@ function wakeBrowser() { if (state.browse && (screen(state).name === 'web' || /\
 const hears = (text) => { if (state.hears === text) return; state = update(state, { type: 'hears', text }).state; render(); wakeBrowser(); };
 const awake = (on) => { if (state.awake === on) return; state = update(state, { type: 'awake', on }).state; render(); };
 const mayWake = () => state.hey && !away && !state.talk && !lent && !lost && !joining && !moving && !(state.nav?.route && !state.nav.done) && !(state.battery !== null && state.battery <= LOW) && Date.now() - touched < REST_MS && !state.devices.some((d) => state.data[`live:${d.id}`]?.live?.on);
-async function hush() { const own = mic; own.sender.stop(); mic = null; hears(null); awake(false); call(own.device, '/api/wake/stop', { deviceId: own.device.id, client: me }).catch(() => {}); await bridge.audioControl(false); }
+async function hush(keep) { const own = mic; own.sender.stop(); mic = null; hears(null); awake(false); call(own.device, '/api/wake/stop', { deviceId: own.device.id, client: me }).catch(() => {}); if (!keep) await bridge.audioControl(false); }
 async function waitForName() {
   if (waking) return;
   if (mic) { if (mic.kind === 'wake' && (!mayWake() || mic.name !== state.name)) await hush(); return; }
@@ -429,10 +436,11 @@ async function waitForName() {
 // One question to an AI, or a place for Maps, in the middle of a talk: Listen lends its microphone and gets it
 // back right after. What you say to the other one stays out of the talk, which shows a short gap.
 let lent = null;
-async function lend() { if (mic.kind === 'wake') return hush(); lent = mic.device; mic.sender.stop(); mic = null; await bridge.audioControl(false); }
+// Waiting for the name had it on already: then it stays on, which saves the second it takes to start.
+async function lend() { if (mic.kind === 'wake') { await hush(true); return true; } lent = mic.device; mic.sender.stop(); mic = null; await bridge.audioControl(false); }
 function giveBack() { if (!lent) return; lost = lent; lent = null; rejoin(true); }
 // Talking to one AI: words appear as you speak. They are sent when you lift your finger, or after you tap again.
-let talkTimer = null;
+let talkTimer = null, ranOut = false;
 const setTalk = (value) => { state = update(state, { type: 'talk', value, settle: true, now: Date.now() }).state; render(); };
 async function talk(device, e) {
   let own = null;
@@ -442,15 +450,16 @@ async function talk(device, e) {
     if (e.what === 'cancel') { if (mic?.kind === 'talk') micOff(); return void await say('cancel'); }
     if (e.what === 'start') {
       if (mic?.kind === 'talk') throw new Error('The microphone is already in use');
-      await say('start');
-      if (!state.talk) return void await say('cancel');
-      if (mic) await lend();
-      own = await micOn(device, 'talk');
+      // Both at once: one after the other took the way to the computer and the start of the microphone together.
+      const from = Date.now(), ready = say('start'); ready.catch(() => {}); ranOut = false;
+      own = await micOn(device, 'talk', { ready, on: mic ? await lend() : false });
+      await ready;
       if (mic !== own) return;
-      if (!state.talk) return micOff(own);
+      if (!state.talk) { micOff(own); return void await say('cancel'); }
+      console.info(`microphone after ${Date.now() - from} ms`);
       talkTimer = setTimeout(() => {
         if (state.talk?.phase === 'starting') { act({ type: 'back' }); state = update(state, { type: 'note', text: 'The microphone did not start' }).state; render(); return; }
-        talkTimer = setTimeout(() => { if (state.talk?.phase === 'listening') act({ type: 'tap' }); }, 55_000);
+        talkTimer = setTimeout(() => { if (state.talk?.phase === 'listening') { ranOut = true; act({ type: 'tap' }); } }, 55_000);
       }, 5000);
       return;
     }
@@ -458,6 +467,8 @@ async function talk(device, e) {
     if (state.talk?.phase !== 'checking') return;
     const { text } = await persist(() => say('finish'));
     if (state.talk?.phase !== 'checking') return;
+    // A tap before you said anything is not the end of it: go on listening. After a minute of silence it does stop.
+    if (!text && state.talk.send && !ranOut) { setTalk({ phase: 'starting', text: '' }); return void await talk(device, { ...e, what: 'start' }); }
     if (!text) throw new Error('I did not hear any words');
     // You lifted your finger on a question AI: that was your "send".
     if (state.talk.send) { setTalk(null); return void act({ type: 'send', device: e.device, agent: e.agent, text }); }
@@ -474,7 +485,7 @@ async function live(device, e) {
   if (e.what === 'pause' && !e.on && mic?.rest) await call(device, '/api/live/attach', { deviceId: device.id, client: me, name: heyName() });
   const had = e.what === 'stop' && mic?.kind === 'live';
   if (e.what === 'stop') micOff();
-  try { showLive(device, await call(device, `/api/live/${e.what}`, { deviceId: device.id, client: me, name: heyName(), demo: e.demo, keep: e.keep, on: e.on, text: e.text, strong: e.strong })); }
+  try { showLive(device, await call(device, `/api/live/${e.what}`, { deviceId: device.id, client: me, name: heyName(), demo: e.demo, keep: e.keep, on: e.on, text: e.text, strong: e.strong, ...(e.what === 'help' && along()) })); }
   // It could not stop, as when the note cannot be removed: then the talk is still on, and must still hear.
   catch (x) { if (had) { lost = device; rejoin(true); } throw x; }
   if (e.what === 'start' && !e.demo) await micOn(device);
@@ -605,6 +616,12 @@ async function run(e) {
     state = update(state, { type: 'data', key: `places:${e.device}`, value }).state;
     return render();
   }
+  // What was said earlier in this chat, once it has grown. Without an answer nothing is lost: the next turn asks again.
+  if (e.do === 'thread') {
+    let list = []; try { list = (await call(device, `/api/chat/thread?${new URLSearchParams({ deviceId: e.device, agent: e.agent })}`, null, 10_000)).turns; } catch {}
+    state = update(state, { type: 'data', key: `thread:${e.device}:${e.agent}`, value: { of: e.of, list } }).state;
+    return render();
+  }
   if (e.do === 'sessions' || e.do === 'history') {
     const key = [e.do, e.device, e.agent, e.id].filter(Boolean).join(':');
     let value;
@@ -629,9 +646,9 @@ async function run(e) {
     state = update(state, { type: 'note', text: note }).state; render();
     if (e.do === 'talk') { await talk(device, e); note = e.say ?? ''; }
     if (e.do === 'live') { await live(device, e); note = ''; }
-    if (e.do === 'send') note = (await sendOnce(device, { deviceId: e.device, agent: e.agent, from: e.from, ...(e.agent === 'ask' && { model: e.model ?? state.model, better: e.better, note: e.note }), text: e.text, fresh: e.fresh, sessionId: e.session })).fresh ? 'Started a new chat' : '';
+    if (e.do === 'send') note = (await sendOnce(device, { deviceId: e.device, agent: e.agent, from: e.from, ...(e.agent === 'ask' && { model: e.model ?? state.model, better: e.better, note: e.note, ...along() }), text: e.text, fresh: e.fresh, sessionId: e.session })).fresh ? 'Started a new chat' : '';
     if (e.do === 'start') { const { do: _, device: deviceId, ...what } = e; const { session } = await call(device, '/api/start', { ...what, deviceId }); state = update(state, { type: 'started', session, now: Date.now() }).state; note = ''; }
-    if (e.do === 'new') { await call(device, '/api/new', { deviceId: e.device, agent: e.agent, model: state.model }); note = 'New chat'; }
+    if (e.do === 'new') { await call(device, '/api/new', { deviceId: e.device, agent: e.agent, model: state.model, stay: e.stay }); note = e.stay ? '' : 'New chat'; }
     if (e.do === 'chat') { await call(device, `/api/chat/${e.what}`, { deviceId: e.device, agent: e.agent }); note = { save: 'Saved in Obsidian', halt: 'Stopped' }[e.what] ?? 'Deleted'; }
     if (e.do === 'open') { await call(device, '/api/open', { deviceId: e.device, agent: e.agent, sessionId: e.id }); note = 'Session opened'; }
     if (e.do === 'answer') { await call(device, '/api/answer', { deviceId: e.device, agent: e.agent, requestId: e.requestId, choice: e.choice }); note = { allow: 'Allowed once', always: 'Allowed', deny: 'Denied' }[e.choice]; }
@@ -669,15 +686,41 @@ bridge.onEvenHubEvent((e) => {
 
 // The phone page: type a message to the AI that is open on the glasses, or the place you want to go in Maps.
 const $ = (id) => document.getElementById(id);
-function mirror(v) { if (document.hidden) return; $('where').textContent = `${v.title}`; $('text').textContent = v.chat?.asked ? `You: ${v.chat.asked}\n\n${v.body}` : v.now ? [v.now.title, v.now.answer, v.now.word, v.now.cue, v.now.subs?.join('\n')].filter(Boolean).join('\n') : v.map ? [v.map.when, v.map.step, late ? `One map picture takes ${late.toFixed(2)} s` : ''].filter(Boolean).join('\n') : [v.about, v.body].filter(Boolean).join('\n'); const at = screen(state).name; $('ask').hidden = !['chat', 'maps', 'web', 'label', 'notes', 'note'].includes(at); $('message').placeholder = { maps: 'Type a place or an address', web: 'Type what to find, or an address', notes: 'Type which note you want', note: 'Ask about this note' }[at] ?? 'Type a message'; }
+function mirror(v) { if (document.hidden) return; $('where').textContent = `${v.title}`; $('text').textContent = v.chat?.asked ? `You: ${v.chat.asked}\n\n${v.body}` : v.now ? [v.now.cue, v.now.title, v.now.answer, v.now.subs?.join('\n')].filter(Boolean).join('\n') : v.map ? [v.map.when, v.map.step, late ? `One map picture takes ${late.toFixed(2)} s` : ''].filter(Boolean).join('\n') : [v.about, v.body].filter(Boolean).join('\n'); const at = screen(state).name; $('ask').hidden = !(['chat', 'maps', 'web', 'label', 'notes', 'note'].includes(at) || inTalk()); $('pictures').hidden = !takesPictures(); $('message').placeholder = { maps: 'Type a place or an address', web: 'Type what to find, or an address', notes: 'Type which note you want', note: 'Ask about this note', liveview: 'Type a question', livedo: 'Type a question' }[at] ?? 'Type a message'; }
+// Pictures from the phone go with what you type, in Ask and in Listen. They are made small here, which also takes the place where they were made out of them.
+const inTalk = () => { const at = screen(state); return ['liveview', 'livedo'].includes(at.name) && !!state.data[`live:${at.device}`]?.live?.on; };
+const takesPictures = () => inTalk() || (screen(state).name === 'chat' && screen(state).agent === 'ask');
+const SIDE = 1280, MOST = 3; let chosen = [], leaving = [];
+const along = () => { const pictures = leaving; leaving = []; return pictures.length ? { pictures } : {}; };
+function showChosen() {
+  $('chosen').replaceChildren(...chosen.map((data, i) => { const b = document.createElement('button'), img = new Image(); b.type = 'button'; b.title = 'Take it away'; img.src = `data:image/jpeg;base64,${data}`; img.alt = `Picture ${i + 1}`; b.append(img, '\u00d7'); b.addEventListener('click', () => { chosen.splice(i, 1); showChosen(); }); return b; }));
+  $('told').textContent = chosen.length ? 'They go to the AI you ask. This app does not keep them.' : '';
+}
+async function addPicture(url) {
+  try {
+    if (chosen.length >= MOST) throw new Error(`At most ${MOST} pictures at once.`);
+    const img = new Image(); img.src = url; await img.decode();
+    const k = Math.min(1, SIDE / Math.max(img.naturalWidth, img.naturalHeight)), c = Object.assign(document.createElement('canvas'), { width: Math.round(img.naturalWidth * k), height: Math.round(img.naturalHeight * k) }), pen = c.getContext('2d');
+    pen.fillStyle = '#fff'; pen.fillRect(0, 0, c.width, c.height); pen.drawImage(img, 0, 0, c.width, c.height);
+    chosen.push(c.toDataURL('image/jpeg', 0.8).split(',')[1]); showChosen();
+  } catch (x) { $('told').textContent = /At most/.test(x.message) ? x.message : 'That picture could not be read.'; }
+}
+// The Even app has its own way to the photos and the camera. Where it is missing, the one of the browser.
+const pick = (how) => async () => {
+  let got; try { got = await bridge[how](); } catch { return $('file').click(); }
+  if (got?.base64) await addPicture(/^data:/.test(got.base64) ? got.base64 : `data:${got.mimeType || 'image/jpeg'};base64,${got.base64}`);
+};
+$('photo').addEventListener('click', pick('pickImageFromAlbum')); $('camera').addEventListener('click', pick('captureImageFromCamera'));
+$('file').addEventListener('change', async (ev) => { for (const f of ev.target.files) { const url = URL.createObjectURL(f); await addPicture(url); URL.revokeObjectURL(url); } ev.target.value = ''; });
 $('ask').addEventListener('submit', async (ev) => {
   ev.preventDefault();
-  const at = screen(state), box = $('message'), message = box.value.trim();
-  if (!['chat', 'maps', 'web', 'label', 'notes', 'note'].includes(at.name) || !message) return;
+  const at = screen(state), box = $('message'), talking = inTalk(), pictures = takesPictures() ? chosen : [], message = box.value.trim() || (pictures.length ? 'What is on this picture?' : '');
+  if (!(['chat', 'maps', 'web', 'label', 'notes', 'note'].includes(at.name) || talking) || !message) return;
   box.value = '';
   // Typing instead of speaking: the microphone goes off first.
   if (state.talk) await act({ type: 'back' });
-  act({ type: 'send', device: at.device, agent: at.name === 'chat' ? at.agent : at.name, text: message });
+  leaving = pictures; if (pictures.length) { chosen = []; showChosen(); }
+  await act({ type: 'send', device: at.device, agent: talking ? 'live' : at.name === 'chat' ? at.agent : at.name, text: message }); leaving = [];
 });
 // First time on the phone: the address and pass of your computer, kept only in this app.
 $('setup').hidden = !!devices.length;

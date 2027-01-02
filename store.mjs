@@ -23,10 +23,13 @@ export function cleanPage(x, finished) {
   const minutes = Math.max(1, Math.round(((x.lines.at(-1)?.at ?? x.started) - x.started) / 60_000));
   return `---\ndate: ${day(x.started)}\nlabel: ${label}\nbegan: ${new Date(x.started).toISOString()}\nminutes: ${minutes}${finished ? '\nfinished: yes' : ''}\n---\n${x.note.trim() || `# ${label}\n\nNo clean note was made.`}\n\nLabel: [[${label}]]\nWord for word: [[${stamp(x)} raw]]\n`;
 }
+const drawingName = (x, c) => `${stamp(x)} drawing ${c.n}.svg`;
+// The lens draws in white, so on paper a drawing needs its black.
+const onBlack = (svg) => svg.replace(/^<svg[^>]*>/, (s) => `${s}<rect width="100%" height="100%" fill="black"/>`);
 export function rawPage(x) {
   const said = [
     ...x.lines.map((l) => ({ at: l.at, text: `${clock(l.at)} ${{ me: 'Me: ', other: 'Someone else: ' }[l.who] ?? ''}${l.text}` })),
-    ...x.cards.map((c) => ({ at: c.at, text: c.kind === 'cue' ? `> **Cue:** ${c.title}: ${c.text}` : `> **Question:** ${c.title} **Answer:** ${c.text}${c.source ? ` (${c.source})` : ''}` })),
+    ...x.cards.map((c) => ({ at: c.at, text: c.kind === 'cue' ? `> **Cue:** ${c.title}: ${c.text}` : `> **Question:** ${c.title} **Answer:** ${c.text}${c.more ? ` ${c.more.replace(/\s*\n\s*/g, ' ')}` : ''}${c.source ? ` (${c.source})` : ''}${c.svg ? `\n\n![[${drawingName(x, c)}]]` : ''}` })),
   ].sort((a, b) => a.at - b.at);
   return `# ${noteName(x)}, raw\n\n${said.map((s) => s.text).join('\n\n') || 'Nothing was heard.'}\n\nClean note: [[${noteName(x)}]]\n`;
 }
@@ -39,6 +42,7 @@ export function createStore({ local, vault = '', copy }) {
     if (!vault) return false;
     if (!existsSync(vault)) throw new Error('The Obsidian folder is missing');
     const label = cleanLabel(x.label) || 'Talk', page = join(vault, 'Talks', label, `${noteName(x)}.md`), before = written.get(x.id);
+    for (const c of x.cards) if (c.svg) write(join(vault, 'Raw', drawingName(x, c)), onBlack(c.svg));
     write(join(vault, 'Raw', `${stamp(x)} raw.md`), rawPage(x));
     write(page, cleanPage(x, finished));
     if (before && before !== page) rmSync(before, { force: true });
@@ -53,7 +57,7 @@ export function createStore({ local, vault = '', copy }) {
     keepChat(c) {
       if (!this.ready()) throw new Error('The Obsidian folder is missing');
       const name = `${stamp(c)} ${cleanLabel(c.turns[0].asked) || 'Question'}`, pictures = c.turns.map((t, i) => t.drawing && `${name} ${i + 1}.svg`);
-      c.turns.forEach((t, i) => { if (t.drawing) write(join(vault, 'Asks', 'Drawings', pictures[i]), t.drawing.replace(/^<svg[^>]*>/, (s) => `${s}<rect width="100%" height="100%" fill="black"/>`)); });
+      c.turns.forEach((t, i) => { if (t.drawing) write(join(vault, 'Asks', 'Drawings', pictures[i]), onBlack(t.drawing)); });
       write(join(vault, 'Asks', `${name}.md`), `---\ndate: ${day(c.started)}\nfrom: ${c.by}\n---\n${c.turns.map((t, i) => `## ${t.asked}\n\n${t.reply}${t.drawing ? `\n\n![[${pictures[i]}]]` : ''}`).join('\n\n')}\n`);
     },
     // Cheap and often: this computer only.
@@ -76,6 +80,7 @@ export function createStore({ local, vault = '', copy }) {
       if (!page) return;
       rmSync(page, { force: true });
       rmSync(join(vault, 'Raw', `${stamp(x)} raw.md`), { force: true });
+      for (const c of x.cards) if (c.svg) rmSync(join(vault, 'Raw', drawingName(x, c)), { force: true });
       written.delete(x.id);
     },
     labels() { try { return readdirSync(join(vault, 'Talks'), { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.includes('(example)')).map((d) => d.name); } catch { return []; } },

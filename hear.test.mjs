@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { createEars, createSplitter } from './hear.mjs';
+import { createEars, createSplitter, farListener } from './hear.mjs';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 function rig(t, more = {}) {
@@ -46,4 +46,31 @@ test('too slow for this computer: it changes to the light listener', (t) => {
 test('finishing never hangs, and no model says so', async (t) => {
   const x = rig(t), a = x.open(); x.kids[0].send = () => {}; const at = Date.now(); await a.finish(30); assert.ok(Date.now() - at < 500);
   assert.match(createEars({ dir: '.', has: () => false }).ready(), /not on this computer/);
+});
+const sound = (s) => Buffer.alloc(s * 32_000);
+test('another machine hears first; when it is gone the spare takes over at once, with the sound nobody heard yet', async (t) => {
+  const x = rig(t, { far: 'voice', has: (n) => n === 'kroko' }), a = x.open(), k = x.kids[0]; assert.equal(k.name, 'far');
+  k.emit('message', { ready: true }); for (let i = 0; i < 10; i++) a.send(sound(1)); k.emit('message', { id: 1, partial: 'why do leaves', heard: 7 });
+  k.kill(); assert.equal(x.kids[1].name, 'kroko'); assert.ok(x.said.some(([w, y]) => w === 'final' && y === 'why do leaves'));
+  assert.deepEqual(x.kids[1].got.map((m) => m.do), ['open', 'sound', 'sound', 'sound']);
+  x.kids[1].emit('message', { ready: true }); x.kids[1].emit('message', { id: 1, partial: 'look', heard: 3 }); a.send(sound(1)); x.kids[1].emit('message', { id: 1, partial: 'look green', heard: 4 });
+  x.kids[1].kill(); await wait(10); assert.deepEqual(x.kids[2].got.map((m) => m.do), ['open'], 'all of it was heard: nothing goes twice');
+});
+test('the sound kept for a change has an end, and a slow other machine gives way too, and comes back after the talk', async (t) => {
+  const x = rig(t, { far: 'voice', farMs: 15, has: (n) => n === 'kroko', behindMs: 0, keepS: 20 }), a = x.open(), k = x.kids[0]; k.emit('message', { ready: true });
+  for (let i = 0; i < 50; i++) a.send(sound(1)); k.emit('message', { id: 1, partial: '', heard: 1 });
+  assert.equal(x.kids[1].name, 'kroko'); assert.equal(x.kids[1].got.filter((m) => m.do === 'sound').length, 20);
+  x.kids[1].emit('message', { ready: true }); await a.finish(); for (let i = 0; i < 200 && x.kids.length < 3; i++) await wait(1); assert.equal(x.kids[2]?.name, 'far');
+});
+test('the other machine comes back between talks, never during one', async (t) => {
+  const x = rig(t, { far: 'voice', farMs: 15, has: (n) => n === 'kroko' }); x.ears.warm(); x.kids[0].kill(); assert.equal(x.kids[1].name, 'kroko', 'the spare is awake before anyone asks'); x.kids[1].emit('message', { ready: true });
+  const a = x.open(); await wait(40); assert.equal(x.kids.length, 2); await a.finish(); for (let i = 0; i < 200 && x.kids.length < 3; i++) await wait(1); assert.equal(x.kids[2].name, 'far');
+  x.kids[2].emit('message', { ready: true }); assert.ok(x.kids[1].killed); assert.equal(x.kids[3].name, 'far'); x.kids[3].emit('message', { ready: true }); assert.equal(x.ears.using(), 'far');
+});
+test('the line to another machine: words, sound and a program that is not there', async (t) => {
+  const js = `require('readline').createInterface({ input: process.stdin }).on('line', (l) => { const m = JSON.parse(l); console.log('noise'); console.log(JSON.stringify(m.pcm ? { n: Buffer.from(m.pcm, 'base64').length } : m)); }).on('close', () => process.exit(0))`;
+  const c = farListener(process.execPath, ['-e', js]), got = []; t.after(() => c.kill()); c.on('message', (m) => got.push(m));
+  c.send({ do: 'open', id: 1 }); c.send({ do: 'sound', id: 1, pcm: Buffer.alloc(3200) }); for (let i = 0; i < 100 && got.length < 2; i++) await wait(20);
+  assert.deepEqual(got, [{ do: 'open', id: 1 }, { n: 3200 }]); c.kill(); await new Promise((r) => c.once('exit', r)); c.send({ do: 'life' }); assert.equal(c.connected, false);
+  await new Promise((r) => farListener('no-such-program-here', []).once('exit', r));
 });

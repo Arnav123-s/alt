@@ -45,7 +45,8 @@ const BY = { car: 'drive', drive: 'drive', foot: 'walk', walk: 'walk', bike: 'bi
 const NEAR = { Coffee: 'coffee(?: shop)?|cafe', 'Fast food': 'fast food|burger|burgers', Food: 'food|restaurants?|something to eat|place to eat|lunch|dinner', Groceries: 'groceries|grocery(?: store)?|supermarket', Pharmacy: 'pharmacy|drug ?store|chemist', Toilets: 'toilets?|bathroom|restroom|washroom', 'Gas station': 'gas(?: station)?|petrol(?: station)?|fuel', Charging: 'charger|charging(?: station)?|ev charger', Parking: 'parking(?: lot| garage| spot)?|place to park', 'Cash machine': 'atm|cash machine|cash', Hospital: 'hospital|emergency room' };
 const NTH = { first: 1, one: 1, second: 2, two: 2, third: 3, three: 3, fourth: 4, four: 4, fifth: 5, five: 5, sixth: 6, six: 6 };
 // The AIs in Ask, as they are said and as the listener writes them: Kimi often comes as "Kimmy", and after "use" it loses "Muse".
-const MINDS = 'muse(?: ember)?|deep ?seek|kim+(?:y|i|ie|ey)|chat ?gpt|chat g ?p ?t|gpt', mindName = (t) => ({ m: 'muse', d: 'deepseek', k: 'kimi' }[t[0].toLowerCase()] ?? 'chatgpt');
+// Two of them are there free and on the plan: "paid DeepSeek" is the second.
+const MINDS = '(?:paid )?(?:muse(?: ember)?|deep ?seek)|kim+(?:y|i|ie|ey)|chat ?gpt|chat g ?p ?t|gpt', mindName = (t) => { const paid = /^paid /i.test(t); return ({ m: 'muse', d: 'deepseek', k: 'kimi' }[t.replace(/^paid /i, '')[0].toLowerCase()] ?? 'chatgpt') + (paid ? '-paid' : ''); };
 const LOOK = '(?:open|show|show me|read|read me|go to|find|find me|get|get me|bring up|pull up|look for|search(?: for)?|search in)';
 const RULES = [
   [`${END} ${TALK}(?: and| but)?(?: just)? ${NOSAVE}|${NOSAVE}(?: and| just)* ${END}(?: ${TALK})?|${END} ${TALK} and ${GONE} ${IT}|${GONE} (?:this|the) (?:talk|recording|note|class|meeting|lecture)|${END} ${NOSAVE}`, () => ({ talk: 'stop', keep: false })],
@@ -68,7 +69,7 @@ const RULES = [
   [`(?:(?:open|start|make|create|begin|show me) )?(?:(?:a |an |another |the )?new (?:${CODE} )?(?:chat|session)|(?<=^(?:open|start|make|create|begin|show me) )(?:a |an |another )(?:${CODE} )?(?:chat|session))(?: (?:in|with) ${CODE})?(?: (?:on|at|in) (?:the |my )?((?!the\\b)[a-z0-9]+(?: [a-z0-9]+)??)(?: laptop| computer)?)?(?: (?:in|with) ${CODE})?`, (m) => ({ fresh: m[1] ?? '' })],
   [`${OPEN} (?:t ?3|t three|tea three|tee three|t-3)(?: code)?|${OPEN} (?:my )?(?:coding|code)(?: chats?)?`, () => ({ go: 't3' })],
   [`${OPEN} (?:the )?(?:ask strong|strong ask|strong(?: one| ai| model)?)`, () => ({ go: 'strong' })],
-  [`(?:use|switch to|change to|take|pick) (?:the )?(${MINDS})(?: model| ai)?(?: (?:for|in) ask)?`, (m) => ({ mind: mindName(m[1]) })],
+  [`(?:use|switch to|change to|take|pick) (?:the )?(${MINDS})( paid)?(?: model| ai)?(?: (?:for|in) ask)?`, (m) => ({ mind: mindName(m[2] && !/^paid /i.test(m[1]) ? `paid ${m[1]}` : m[1]) })],
   ['use|(?:use|switch to|change to|take|pick|choose) (?:an|the|another|a different|other)? ?(?:ai|model)|(?:change|switch|choose|pick) (?:the )?(?:ai|model)s?|which (?:ai|model)s?', () => ({ mind: 'list' })],
   [`${OPEN} (?:the )?ask`, () => ({ go: 'ask' })],
   ['(?:give me |get |get me )?(?:a |the )?(?:strong|stronger|better) answer|(?:ask|use) (?:the )?strong(?: one| ai| model)?|think harder', () => ({ strong: true })],

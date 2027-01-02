@@ -57,14 +57,14 @@ export function* shapes(tile, x, y, zoom, want) {
     }
   }
 }
-const BIG = ['motorway', 'trunk', 'primary', 'secondary'], SMALL = ['path', 'track', 'service'], SKIP = /^(rail|transit|ferry|pier|aerialway|busway|bus_guideway)$|_construction$/;
+const BIG = ['motorway', 'trunk', 'primary', 'secondary'], SMALL = ['path', 'track', 'service'], LANE = /^(parking_aisle|driveway|alley|drive-through|emergency_access)$/, SKIP = /^(rail|transit|ferry|pier|aerialway|busway|bus_guideway)$|_construction$/;
 // What a street map shows: roads by size, their names, water and buildings.
 export function streets(tile, x, y, zoom = ZOOM, houses = true) {
   const out = { streets: [], names: [], water: [], buildings: [] };
   for (const { layer, kind, tags, parts } of shapes(tile, x, y, zoom, ['transportation', 'transportation_name', 'water', ...(houses ? ['building'] : [])])) {
     const what = tags.class ?? '', width = BIG.includes(what) ? 3 : SMALL.includes(what) ? 1 : 2;
     if (layer === 'water') { if (kind === 3 && tags.brunnel !== 'tunnel') out.water.push(parts); } else if (layer === 'building') { if (kind === 3) out.buildings.push(parts); } else if (kind !== 2 || SKIP.test(what) || tags.brunnel === 'tunnel') continue;
-    else if (layer === 'transportation') for (const line of parts) out.streets.push({ width, line, kind: what });
+    else if (layer === 'transportation') for (const line of parts) out.streets.push({ width, line, kind: what, ...(LANE.test(tags.service) && { lane: true }) });
     else { const name = tags['name:latin'] || tags.name; if (name && width > 1 && !/\bbus (lane|way)\b/i.test(name)) for (const line of parts) out.names.push({ name, width, line }); }
   }
   return out;
@@ -94,6 +94,36 @@ export function bends(line, steps = []) {
     out.push({ turn: size > 150 ? 'back' : side, say: (size > 150 ? 'Turn around' : `Turn ${side}`) + (street ? ` onto ${street}` : ''), at: i, seconds: 0, size });
   }
   return out.map(({ size, ...x }) => x);
+}
+// Stop signs, yield signs and traffic lights that are meant for you: on your own road, and facing you. The map knows many, not all.
+export function signsOn(line, elements) {
+  const sofar = [0]; for (let i = 1; i < line.length; i++) sofar.push(sofar[i - 1] + apart(line[i - 1], line[i]));
+  const roads = elements.filter((e) => e.type === 'way' && e.geometry), out = [];
+  for (const n of elements) {
+    const kind = { stop: 'stop', give_way: 'yield', traffic_signals: 'light' }[n.type === 'node' && n.tags?.highway]; if (!kind) continue;
+    const to = flat(n.lat, n.lon), way = n.tags.direction;
+    // Your way may pass the same corner twice, so every pass counts by itself.
+    let near = null; const passes = [];
+    for (let i = 1; i < line.length; i++) {
+      const a = to(line[i - 1]), b = to(line[i]), dx = b[0] - a[0], dy = b[1] - a[1], long = dx * dx + dy * dy; if (!long) continue;
+      const t = Math.max(0, Math.min(1, -(a[0] * dx + a[1] * dy) / long)), off = Math.hypot(a[0] + t * dx, a[1] + t * dy), m = sofar[i - 1] + t * Math.sqrt(long); if (off > 4) continue;
+      if (near && m - near.m < 30) { if (off < near.off) Object.assign(near, { off, m, dx, dy }); } else passes.push(near = { off, m, dx, dy });
+    }
+    for (const { m, dx, dy } of passes) {
+      if (kind !== 'light' && !['all', 'all_way'].includes(n.tags.stop)) {
+        // Which way the sign looks is told by the direction its road was drawn in. Without that nobody knows, and a wrong sign is worse than none.
+        const faces = ['forward', 'backward'].includes(way) && roads.some(({ geometry: g }) => {
+          const i = g.findIndex((p) => Math.abs(p.lat - n.lat) < 1e-6 && Math.abs(p.lon - n.lon) < 1e-6); if (i < 0) return false;
+          const a = to([g[Math.max(0, i - 1)].lat, g[Math.max(0, i - 1)].lon]), b = to([g[Math.min(g.length - 1, i + 1)].lat, g[Math.min(g.length - 1, i + 1)].lon]), x = b[0] - a[0], y = b[1] - a[1];
+          return (x * dx + y * dy) / (Math.hypot(x, y) * Math.hypot(dx, dy) || 1) * (way === 'forward' ? 1 : -1) > 0.7;
+        });
+        if (!faces) continue;
+      }
+      out.push({ m: Math.round(m), kind });
+    }
+  }
+  // A big crossing has a light for every lane: one is enough.
+  return out.sort((a, b) => a.m - b.m).filter((x, i, all) => !all.slice(0, i).some((y) => y.kind === x.kind && x.m - y.m < 40));
 }
 const NEARBY = { Coffee: 'amenity=cafe', Food: 'amenity=restaurant', 'Fast food': 'amenity=fast_food', Groceries: 'shop=supermarket', Pharmacy: 'amenity=pharmacy', Toilets: 'amenity=toilets', 'Gas station': 'amenity=fuel', Charging: 'amenity=charging_station', Parking: 'amenity=parking', 'Cash machine': 'amenity=atm', Hospital: 'amenity=hospital' };
 
@@ -179,8 +209,14 @@ export function createMaps({ fetch: get = fetch, now = Date.now, wait = (ms) => 
         for (const c of (await r.json()).elements ?? []) { let best = 35, at = null; const to = flat(c.lat, c.lon); for (let i = 1; i < line.length; i++) { const a = to(line[i - 1]), b = to(line[i]), dx = b[0] - a[0], dy = b[1] - a[1], long = dx * dx + dy * dy, t = long ? Math.max(0, Math.min(1, -(a[0] * dx + a[1] * dy) / long)) : 0, d = Math.hypot(a[0] + t * dx, a[1] + t * dy); if (d < best) { best = d; at = Math.round(sofar[i - 1] + t * (sofar[i] - sofar[i - 1])); } } if (at !== null) out.push(at); }
         return out.sort((a, b) => a - b).filter((x, i, all) => !i || x - all[i - 1] > 40);
       })();
-      const [l, c] = await Promise.allSettled([limits, cameras]);
-      return { limits: l.value ?? [], cameras: c.value ?? null };
+      // Asked apart from the cameras, so that one failing never costs the other. Of a very long way only the first part.
+      const signs = (async () => {
+        const few = thin(line, 4).slice(0, 500), ON = '"highway"~"^(stop|give_way|traffic_signals)$"';
+        const r = await ask('https://overpass-api.de/api/interpreter', 'Signs', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `data=${encodeURIComponent(`[out:json][timeout:10];node(around:9,${few.map((p) => p.map((v) => v.toFixed(5)).join()).join()})[${ON}]->.n;.n out;node.n["direction"~"^(forward|backward)$"]->.s;way(bn.s)["highway"];out geom;`)}` });
+        return r.ok ? signsOn(line, (await r.json()).elements ?? []) : [];
+      })();
+      const [l, c, s] = await Promise.allSettled([limits, cameras, signs]);
+      return { limits: l.value ?? [], cameras: c.value ?? null, signs: s.value ?? [] };
     },
     async nearby({ kind, lat, lon, ask: about = { lat, lon } }) {
       const tag = Object.hasOwn(NEARBY, kind) && NEARBY[kind], at = place({ lat, lon }); if (!tag) throw new Refuse(400, 'Pick a kind of place.');
@@ -217,8 +253,9 @@ export function createMaps({ fetch: get = fetch, now = Date.now, wait = (ms) => 
     // The street map around a point. Each square of the map is fetched once and kept.
     async around(where) {
       const { lat, lon } = place(where), size = 2 ** ZOOM, fx = (lon + 180) / 360 * size, fy = (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * size;
-      // Big roads are wanted far ahead, small things only close by. In a car, footpaths and houses are left out.
-      const car = where.by === 'drive', FAR = 1500, reach = { 3: FAR, 2: car ? 1200 : 700, 1: car ? 0 : 450 }, wide = FAR * size / (40_075_017 * Math.cos(lat * Math.PI / 180));
+      // Big roads are wanted far ahead, small things only close by. In a car, footpaths, parking lanes, driveways and houses are left out, but not the
+      // roads inside a mall, a campus or a block of homes: without them the map was empty just where the turns come fast.
+      const car = where.by === 'drive', FAR = 1500, INNER = 600, reach = { 3: FAR, 2: car ? 1200 : 700, 1: car ? 0 : 450 }, wide = FAR * size / (40_075_017 * Math.cos(lat * Math.PI / 180));
       const near = (v) => { const out = []; for (let i = Math.floor(v - wide); i <= Math.floor(v + wide); i++) out.push(i); return out; };
       const close = (line, metres) => { const a = metres / 111_320, b = a / Math.cos(lat * Math.PI / 180); let s = 90, n = -90, w = 180, e = -180; for (const [p, q] of line) { s = Math.min(s, p); n = Math.max(n, p); w = Math.min(w, q); e = Math.max(e, q); } return s < lat + a && n > lat - a && w < lon + b && e > lon - b; };
       if (!source || now() - sourceAt > 86_400_000) {
@@ -240,7 +277,7 @@ export function createMaps({ fetch: get = fetch, now = Date.now, wait = (ms) => 
       const all = got.filter((g) => g.status === 'fulfilled').map((g) => g.value), part = all.length < got.length;
       if (!all.length) throw got[0].reason;
       const pick = (what, test) => all.flatMap((t) => t[what]).filter(test);
-      return { lat, lon, ...(part && { part }), streets: pick('streets', (s) => reach[s.width] && close(s.line, reach[s.width])), names: pick('names', (s) => close(s.line, reach[s.width])), water: pick('water', (w) => w.length && close(w[0], FAR)), buildings: car || !houses ? [] : pick('buildings', (b) => b.length && close(b[0], 260)) };
+      return { lat, lon, ...(part && { part }), streets: pick('streets', (s) => { const m = car && s.kind === 'service' && !s.lane ? INNER : reach[s.width]; return m && close(s.line, m); }), names: pick('names', (s) => close(s.line, reach[s.width])), water: pick('water', (w) => w.length && close(w[0], FAR)), buildings: car || !houses ? [] : pick('buildings', (b) => b.length && close(b[0], 260)) };
     },
   };
 }

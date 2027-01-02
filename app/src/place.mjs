@@ -74,8 +74,8 @@ export function hidden({ maps, get, places = () => [], random = (n) => crypto.ge
     },
     // Asked with the line the service made itself. Its limits and cameras are then moved to where they lie on our line.
     async extras({ id }) {
-      if (id.startsWith('p')) return { limits: [], cameras: null }; const x = await maps.extras({ id }), c = cuts.get(id); if (!c) return x;
-      return { limits: x.limits.map((l) => ({ ...l, from: Math.round(Math.max(c.from, l.from + c.moved)), to: Math.round(Math.min(c.to, l.to + c.moved)) })).filter((l) => l.to > l.from), cameras: x.cameras && x.cameras.map((m) => Math.round(m + c.moved)).filter((m) => m > c.from && m < c.to) };
+      if (id.startsWith('p')) return { limits: [], cameras: null, signs: [] }; const x = await maps.extras({ id }), c = cuts.get(id); if (!c) return x;
+      return { limits: x.limits.map((l) => ({ ...l, from: Math.round(Math.max(c.from, l.from + c.moved)), to: Math.round(Math.min(c.to, l.to + c.moved)) })).filter((l) => l.to > l.from), cameras: x.cameras && x.cameras.map((m) => Math.round(m + c.moved)).filter((m) => m > c.from && m < c.to), signs: (x.signs ?? []).map((s) => ({ ...s, m: Math.round(s.m + c.moved) })).filter((s) => s.m > c.from && s.m < c.to) };
     },
     // Trains and buses: the first and the last walk are ours.
     async transit({ from, to }) {
